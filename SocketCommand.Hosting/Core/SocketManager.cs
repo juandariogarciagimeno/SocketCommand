@@ -8,6 +8,7 @@ namespace SocketCommand.Hosting.Core;
 
 using Microsoft.Extensions.DependencyInjection;
 using System.Linq.Expressions;
+using System.IO;
 using System.Net.Sockets;
 using System.Text;
 using System.Diagnostics.CodeAnalysis;
@@ -26,7 +27,7 @@ using SocketCommand.Hosting.Config;
 public sealed class SocketManager : ISocketManager, IDisposable
 {
     private readonly TcpClient socket;
-    private readonly NetworkStream stream;
+    private readonly Stream stream;
     private readonly int bufferSize = 1024;
     private readonly int maxMessageSize;
     private readonly int timeout = 5000;
@@ -59,9 +60,23 @@ public sealed class SocketManager : ISocketManager, IDisposable
     /// <param name="id">Id of the connection.</param>
     /// <param name="config">Socket Configuration.</param>
     public SocketManager(TcpClient socket, IServiceProvider serviceProvider, Guid id, SocketConfiguration config, CancellationToken connectionCancellationToken = default)
+        : this(socket, serviceProvider, id, config, connectionCancellationToken, socket.GetStream())
+    {
+    }
+
+    /// <summary>
+    /// Initializes a new instance of the <see cref="SocketManager"/> class over a supplied transport stream.
+    /// </summary>
+    /// <param name="socket">TCP Socket Connection.</param>
+    /// <param name="serviceProvider">Service Provider.</param>
+    /// <param name="id">Id of the connection.</param>
+    /// <param name="config">Socket Configuration.</param>
+    /// <param name="connectionCancellationToken">Connection cancellation token.</param>
+    /// <param name="transportStream">Plain or TLS protected stream to use for communication.</param>
+    internal SocketManager(TcpClient socket, IServiceProvider serviceProvider, Guid id, SocketConfiguration config, CancellationToken connectionCancellationToken, Stream transportStream)
     {
         this.socket = socket;
-        this.stream = socket.GetStream();
+        this.stream = transportStream;
         this.id = id;
         this.connectionCancellationToken = connectionCancellationToken;
         this.bufferSize = config.BufferSize;
