@@ -52,6 +52,11 @@ public class SocketConfiguration
     public int MaxMessageSize { get; set; } = 4 * 1024 * 1024;
 
     /// <summary>
+    /// Gets or sets the maximum size, in bytes, of a decompressed message.
+    /// </summary>
+    public int MaxDecompressedMessageSize { get; set; } = 16 * 1024 * 1024;
+
+    /// <summary>
     /// Gets or sets the AESKey to use for encryption.
     /// </summary>
     public string? AESKey { get; set; }

@@ -22,6 +22,7 @@ public class SocketConfigurationValidatorTest
     [TestCase("UdpPort", 65536)]
     [TestCase("BufferSize", 0)]
     [TestCase("MaxMessageSize", 32)]
+    [TestCase("MaxDecompressedMessageSize", 0)]
     [TestCase("Timeout", 0)]
     [TestCase("KeepAlivePeriod", 0)]
     [TestCase("KeepAliveThreshold", 0)]
@@ -41,6 +42,9 @@ public class SocketConfigurationValidatorTest
                 break;
             case "MaxMessageSize":
                 options.MaxMessageSize = value;
+                break;
+            case "MaxDecompressedMessageSize":
+                options.MaxDecompressedMessageSize = value;
                 break;
             case "Timeout":
                 options.Timeout = value;

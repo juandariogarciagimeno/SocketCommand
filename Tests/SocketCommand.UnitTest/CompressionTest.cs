@@ -47,4 +47,27 @@ public class CompressionTest
             var compressed = Convert.ToBase64String(compressor.Compress([]));
         });
     }
+
+    [Test]
+    public void Decompress_rejects_declared_output_above_limit_before_decoding()
+    {
+        byte[] frame = Convert.FromBase64String("XQAAIAALAAAAAAAAAAAkGUmYbxARyF/m1YnYfQA=");
+
+        Assert.Throws<InvalidDataException>(() => new SevenZipMessageCompressor().Decompress(frame, 10));
+    }
+
+    [Test]
+    public void Decompress_rejects_negative_declared_output_size()
+    {
+        byte[] frame = new byte[13];
+        BitConverter.GetBytes(-1L).CopyTo(frame, 5);
+
+        Assert.Throws<InvalidDataException>(() => new SevenZipMessageCompressor().Decompress(frame, 1024));
+    }
+
+    [Test]
+    public void Decompress_rejects_non_positive_output_limit()
+    {
+        Assert.Throws<ArgumentOutOfRangeException>(() => new SevenZipMessageCompressor().Decompress([1], 0));
+    }
 }

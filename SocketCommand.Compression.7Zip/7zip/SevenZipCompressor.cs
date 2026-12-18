@@ -31,11 +31,27 @@ namespace SocketCommand.Compression._7Zip
         {
             try
             {
+                return DecompressLZMA(data, int.MaxValue);
+            }
+            catch (InvalidDataException ex)
+            {
+                throw new ArgumentException("Data has invalid format. Probably wasn't compressed", ex);
+            }
+        }
+
+        public static byte[] DecompressLZMA(byte[] data, int maxOutputSize)
+        {
+            try
+            {
+                ArgumentNullException.ThrowIfNull(data);
+                if (maxOutputSize <= 0)
+                    throw new ArgumentOutOfRangeException(nameof(maxOutputSize), "Maximum output size must be greater than zero.");
+
                 if (data.Length < 13)
                     throw new ArgumentException("Data is too short to be a valid LZMA compressed stream.");
 
                 using MemoryStream inputStream = new MemoryStream(data);
-                using MemoryStream outputStream = new MemoryStream();
+                using BoundedMemoryStream outputStream = new BoundedMemoryStream(maxOutputSize);
 
                 SevenZip.Compression.LZMA.Decoder decoder = new SevenZip.Compression.LZMA.Decoder();
 
@@ -45,6 +61,8 @@ namespace SocketCommand.Compression._7Zip
                 byte[] fileLengthBytes = new byte[8];
                 inputStream.Read(fileLengthBytes, 0, 8);
                 long fileLength = BitConverter.ToInt64(fileLengthBytes, 0);
+                if (fileLength < 0 || fileLength > maxOutputSize)
+                    throw new InvalidDataException($"Decompressed data exceeds the maximum allowed size of {maxOutputSize} bytes.");
 
                 decoder.SetDecoderProperties(properties);
                 decoder.Code(inputStream, outputStream, inputStream.Length, fileLength, null);
@@ -54,6 +72,37 @@ namespace SocketCommand.Compression._7Zip
             catch (DataErrorException)
             {
                 throw new ArgumentException("Data has invalid format. Probably wasn't compressed");
+            }
+        }
+
+        private sealed class BoundedMemoryStream : MemoryStream
+        {
+            private readonly int maxLength;
+
+            public BoundedMemoryStream(int maxLength) => this.maxLength = maxLength;
+
+            public override void Write(byte[] buffer, int offset, int count)
+            {
+                EnsureWithinLimit(count);
+                base.Write(buffer, offset, count);
+            }
+
+            public override void Write(ReadOnlySpan<byte> buffer)
+            {
+                EnsureWithinLimit(buffer.Length);
+                base.Write(buffer);
+            }
+
+            public override void WriteByte(byte value)
+            {
+                EnsureWithinLimit(1);
+                base.WriteByte(value);
+            }
+
+            private void EnsureWithinLimit(int count)
+            {
+                if (count < 0 || this.Position > this.maxLength - count)
+                    throw new InvalidDataException($"Decompressed data exceeds the maximum allowed size of {this.maxLength} bytes.");
             }
         }
 

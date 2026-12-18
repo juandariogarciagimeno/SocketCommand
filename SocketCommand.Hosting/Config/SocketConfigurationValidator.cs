@@ -32,6 +32,11 @@ internal sealed class SocketConfigurationValidator : IValidateOptions<SocketConf
             failures.Add($"{nameof(options.MaxMessageSize)} must be at least 33 bytes to fit a message header.");
         }
 
+        if (options.MaxDecompressedMessageSize <= 0)
+        {
+            failures.Add($"{nameof(options.MaxDecompressedMessageSize)} must be greater than zero.");
+        }
+
         if (options.Timeout <= 0)
         {
             failures.Add($"{nameof(options.Timeout)} must be greater than zero.");

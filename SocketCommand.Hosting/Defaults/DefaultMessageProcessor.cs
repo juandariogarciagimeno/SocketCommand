@@ -7,13 +7,16 @@
 namespace SocketCommand.Hosting.Defaults;
 
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Options;
 using SocketCommand.Abstractions.Interfaces;
+using SocketCommand.Hosting.Config;
 
 /// <summary>
 /// Default message processor. Handles common message operations such as encryption and compression.
 /// </summary>
 internal class DefaultMessageProcessor
 {
+    private readonly int maxDecompressedMessageSize;
     private ISocketMessageSerializer serializer;
     private ISocketMessageCompressor? compressor;
     private ISocketMessageEncryption? encryptor;
@@ -27,6 +30,7 @@ internal class DefaultMessageProcessor
         serializer = sp.GetRequiredService<ISocketMessageSerializer>();
         compressor = sp.GetService<ISocketMessageCompressor>();
         encryptor = sp.GetService<ISocketMessageEncryption>();
+        maxDecompressedMessageSize = sp.GetService<IOptions<SocketConfiguration>>()?.Value.MaxDecompressedMessageSize ?? 16 * 1024 * 1024;
     }
 
     /// <summary>
@@ -85,7 +89,7 @@ internal class DefaultMessageProcessor
 
         if (compressor != null)
         {
-            data = compressor.Decompress(data);
+            data = Decompress(data);
         }
 
         return serializer.Deserialize(data, type);
@@ -124,9 +128,23 @@ internal class DefaultMessageProcessor
 
         if (compressor != null)
         {
-            data = compressor.Decompress(data);
+            data = Decompress(data);
         }
 
         return data;
+    }
+
+    private byte[] Decompress(byte[] data)
+    {
+        byte[] result = compressor is ILimitedSocketMessageCompressor limited
+            ? limited.Decompress(data, maxDecompressedMessageSize)
+            : compressor!.Decompress(data);
+
+        if (result.Length > maxDecompressedMessageSize)
+        {
+            throw new InvalidDataException($"Decompressed data exceeds the maximum allowed size of {maxDecompressedMessageSize} bytes.");
+        }
+
+        return result;
     }
 }

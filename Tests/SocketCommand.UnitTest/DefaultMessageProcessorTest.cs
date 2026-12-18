@@ -1,6 +1,7 @@
 namespace SocketCommand.UnitTest;
 
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Options;
 using Moq;
 using SocketCommand.Abstractions.Interfaces;
 using SocketCommand.Hosting.Defaults;
@@ -57,13 +58,45 @@ public class DefaultMessageProcessorTest
         Assert.ThrowsAsync<InvalidDataException>(async () => await processor.Deserialize([1, 2, 3], typeof(object)));
     }
 
+    [Test]
+    public void DecryptAndDecompress_passes_limit_to_limited_compressor()
+    {
+        var serializer = new Mock<ISocketMessageSerializer>();
+        var compressor = new Mock<ILimitedSocketMessageCompressor>();
+        compressor.Setup(provider => provider.Decompress(It.IsAny<byte[]>(), 128)).Returns([1, 2, 3]);
+        using var provider = CreateProvider(serializer.Object, compressor.Object, maxDecompressedSize: 128);
+        var processor = new DefaultMessageProcessor(provider);
+
+        var result = processor.DecryptAndDecompress([9]).GetAwaiter().GetResult();
+
+        Assert.That(result, Is.EqualTo(new byte[] { 1, 2, 3 }));
+        compressor.Verify(provider => provider.Decompress(It.IsAny<byte[]>(), 128), Times.Once);
+    }
+
+    [Test]
+    public void DecryptAndDecompress_rejects_oversized_legacy_compressor_output()
+    {
+        var serializer = new Mock<ISocketMessageSerializer>();
+        var compressor = new Mock<ISocketMessageCompressor>();
+        compressor.Setup(provider => provider.Decompress(It.IsAny<byte[]>())).Returns(new byte[129]);
+        using var provider = CreateProvider(serializer.Object, compressor.Object, maxDecompressedSize: 128);
+        var processor = new DefaultMessageProcessor(provider);
+
+        Assert.ThrowsAsync<InvalidDataException>(async () => await processor.DecryptAndDecompress([1]));
+    }
+
     private static ServiceProvider CreateProvider(
         ISocketMessageSerializer serializer,
         ISocketMessageCompressor? compressor = null,
-        ISocketMessageEncryption? encryptor = null)
+        ISocketMessageEncryption? encryptor = null,
+        int? maxDecompressedSize = null)
     {
         var services = new ServiceCollection()
             .AddSingleton(serializer);
+        if (maxDecompressedSize.HasValue)
+        {
+            services.Configure<SocketCommand.Hosting.Config.SocketConfiguration>(options => options.MaxDecompressedMessageSize = maxDecompressedSize.Value);
+        }
         if (compressor is not null)
         {
             services.AddSingleton(compressor);

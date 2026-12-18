@@ -11,7 +11,7 @@ using SocketCommand.Abstractions.Interfaces;
 /// <summary>
 /// Default implementation for socket message compression using 7ZIP and LZMA.
 /// </summary>
-public class SevenZipMessageCompressor : ISocketMessageCompressor
+public class SevenZipMessageCompressor : ILimitedSocketMessageCompressor
 {
     /// <summary>
     /// Compresses the given byte array using LZMA compression.
@@ -31,5 +31,11 @@ public class SevenZipMessageCompressor : ISocketMessageCompressor
     public byte[] Decompress(byte[] data)
     {
         return SevenZipCompressor.DecompressLZMA(data);
+    }
+
+    /// <inheritdoc />
+    public byte[] Decompress(byte[] data, int maxOutputSize)
+    {
+        return SevenZipCompressor.DecompressLZMA(data, maxOutputSize);
     }
 }

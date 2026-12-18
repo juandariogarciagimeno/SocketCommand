@@ -48,6 +48,7 @@ Define your settings in `appsettings.json`:
     "Port": 5000,
     "BufferSize": 1024,
     "MaxMessageSize": 4194304,
+    "MaxDecompressedMessageSize": 16777216,
     "UdpPort": 5052,
     "UdpSecret": "s3cr3t!",
     "AESKey": "jiwlQEjVDC67rIbte8n0XoZZzgXE4cSnRlj81YZaAf4="
@@ -60,6 +61,7 @@ Define your settings in `appsettings.json`:
 | `Port`             | TCP server port. Use `0` for a random port.                         |
 | `BufferSize`       | Size of the read buffer. Default: `1024`.                           |
 | `MaxMessageSize`   | Maximum encoded TCP frame size in bytes. Default: `4194304` (4 MiB). |
+| `MaxDecompressedMessageSize` | Maximum decompressed message size in bytes. Default: `16777216` (16 MiB). |
 | `UdpPort`          | Port for UDP discovery.                                             |
 | `UdpSecret`        | Shared secret to verify discovery packets. Must match on both ends. |
 | `AESKey`           | Base64 AES key for AES-GCM. Must match across peers; a fresh nonce is generated for every message. |
