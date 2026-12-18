@@ -14,6 +14,7 @@ using SocketCommand.Abstractions.Models;
 using SocketCommand.Hosting.Config;
 using SocketCommand.Hosting.Defaults;
 using SocketCommand.Hosting.Models;
+using System.Collections.Concurrent;
 using System.Net;
 using System.Net.Sockets;
 
@@ -22,7 +23,7 @@ using System.Net.Sockets;
 /// </summary>
 internal class ConnectionManager : IConnectionManager
 {
-    private readonly Dictionary<Guid, Connection> connections = [];
+    private readonly ConcurrentDictionary<Guid, Connection> connections = new();
     private readonly IServiceProvider serviceProvider;
     private readonly SocketConfiguration config;
     private readonly DefaultMessageProcessor processor;
@@ -45,7 +46,7 @@ internal class ConnectionManager : IConnectionManager
     /// <summary>
     /// Gets a list of active connections.
     /// </summary>
-    public IReadOnlyCollection<ISocketManager> Connections => this.connections.Values.Select(c => c.Socket).ToList();
+    public IReadOnlyCollection<ISocketManager> Connections => connections.Values.Select(c => c.Socket).ToList();
 
     /// <summary>
     /// Gets a connection by id.
@@ -54,7 +55,7 @@ internal class ConnectionManager : IConnectionManager
     /// <returns>The ISocketManager.</returns>
     public ISocketManager GetById(Guid id)
     {
-        if (this.connections.TryGetValue(id, out var conn))
+        if (connections.TryGetValue(id, out var conn))
         {
             return conn.Socket;
         }
@@ -69,13 +70,22 @@ internal class ConnectionManager : IConnectionManager
     /// <returns>A <see cref="Task"/>.</returns>
     public async Task CloseConnection(ISocketManager socket)
     {
-        if (this.connections.TryGetValue(socket.Id, out var conn))
+        if (connections.TryRemove(socket.Id, out var conn))
         {
             logger.LogInformation("Removing connection with id {id}", socket.Id);
-
-            await conn.Socket.SendInternal("disconnect");
-            conn.CancelToken.Cancel();
-            this.connections.Remove(socket.Id);
+            try
+            {
+                await conn.Socket.SendInternal("disconnect");
+            }
+            catch (Exception ex)
+            {
+                logger.LogDebug(ex, "Could not send a disconnect notification for {id}.", socket.Id);
+            }
+            finally
+            {
+                conn.CancelToken.Cancel();
+                conn.CancelToken.Dispose();
+            }
         }
     }
 
@@ -90,14 +100,17 @@ internal class ConnectionManager : IConnectionManager
         logger.LogInformation("Trying to connect to {ip}:{port}", address, port);
 
         TcpClient socket = new TcpClient();
-        await socket.ConnectAsync(address, port);
-        if (socket.Connected)
+        try
         {
-            logger.LogInformation("Connected to {ip}:{port}. Initializating socket loop.", address, port);
+            await socket.ConnectAsync(address, port);
+            logger.LogInformation("Connected to {ip}:{port}. Initializing socket loop.", address, port);
             return BeginSocket(socket);
         }
-
-        return null;
+        catch
+        {
+            socket.Dispose();
+            throw;
+        }
     }
 
     /// <summary>
@@ -110,8 +123,12 @@ internal class ConnectionManager : IConnectionManager
     {
         port ??= config.UdpPort;
         timeout ??= TimeSpan.FromSeconds(5);
+        if (timeout <= TimeSpan.Zero)
+        {
+            throw new ArgumentOutOfRangeException(nameof(timeout), "Discovery timeout must be greater than zero.");
+        }
 
-        UdpClient udpClient = new UdpClient()
+        using UdpClient udpClient = new UdpClient()
         {
             EnableBroadcast = true,
         };
@@ -132,24 +149,35 @@ internal class ConnectionManager : IConnectionManager
             IPEndPoint endPoint = new IPEndPoint(IPAddress.Broadcast, port.Value);
             await udpClient.SendAsync(data, data.Length, endPoint);
 
-            DateTime start = DateTime.UtcNow;
-            while (DateTime.UtcNow - start < timeout)
+            using var timeoutCancellation = new CancellationTokenSource(timeout.Value);
+            HashSet<string> discoveredEndpoints = [];
+            while (!timeoutCancellation.IsCancellationRequested)
             {
-                if (udpClient.Available > 0)
+                UdpReceiveResult result;
+                try
                 {
-                    var result = await udpClient.ReceiveAsync();
+                    result = await udpClient.ReceiveAsync(timeoutCancellation.Token);
+                }
+                catch (OperationCanceledException) when (timeoutCancellation.IsCancellationRequested)
+                {
+                    break;
+                }
 
-                    var res = await processor.Deserialize<DiscoveryResponse>(result.Buffer);
+                var res = await processor.Deserialize<DiscoveryResponse>(result.Buffer);
 
-                    if (res is DiscoveryResponse response)
+                if (res is DiscoveryResponse response && response.TcpPort is > 0 and <= 65535)
+                {
+                    var address = result.RemoteEndPoint.Address.ToString();
+                    var endpointKey = $"{address}:{response.TcpPort}";
+                    if (discoveredEndpoints.Add(endpointKey))
                     {
                         found.Add(new DiscoveryResult
                         {
-                            Address = result.RemoteEndPoint.Address.ToString(),
+                            Address = address,
                             Port = response.TcpPort,
                         });
 
-                        logger.LogInformation("Found server at {ip}:{port}", result.RemoteEndPoint.Address, response.TcpPort);
+                        logger.LogInformation("Found server at {ip}:{port}", address, response.TcpPort);
                     }
                 }
             }
@@ -173,17 +201,43 @@ internal class ConnectionManager : IConnectionManager
         Guid id = Guid.NewGuid();
         CancellationTokenSource tokenSource = new CancellationTokenSource();
         SocketManager s = new SocketManager(client, serviceProvider, id, config);
-        connections.Add(id, new Connection(s, tokenSource));
+        var connection = new Connection(s, tokenSource);
+        if (!connections.TryAdd(id, connection))
+        {
+            tokenSource.Dispose();
+            s.Dispose();
+            throw new InvalidOperationException($"A connection with id {id} already exists.");
+        }
+
         tokenSource.Token.Register(s.Dispose);
 
         logger.LogInformation("New connection with id {id}", id);
 
-        Task.Run(
-            async () =>
-        {
-            await s.Start(tokenSource.Token);
-        }, tokenSource.Token);
+        _ = RunConnectionAsync(id, connection);
 
         return s;
+    }
+
+    private async Task RunConnectionAsync(Guid id, Connection connection)
+    {
+        try
+        {
+            await connection.Socket.Start(connection.CancelToken.Token);
+        }
+        catch (OperationCanceledException) when (connection.CancelToken.IsCancellationRequested)
+        {
+        }
+        catch (Exception ex)
+        {
+            logger.LogError(ex, "Connection {id} stopped after an error.", id);
+        }
+        finally
+        {
+            if (connections.TryRemove(id, out var removed))
+            {
+                removed.CancelToken.Cancel();
+                removed.CancelToken.Dispose();
+            }
+        }
     }
 }

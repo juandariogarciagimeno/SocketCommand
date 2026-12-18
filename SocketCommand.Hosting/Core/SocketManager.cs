@@ -22,21 +22,19 @@ using SocketCommand.Hosting.Config;
 /// </summary>
 public sealed class SocketManager : ISocketManager, IDisposable
 {
-    private const byte INTERNALCOMMAND = 0x01;
-    private const byte USERCOMMAND = 0x02;
-    private static readonly byte[] BOM = [0xEF, 0xBB, 0xBF];
-
     private readonly TcpClient socket;
     private readonly NetworkStream stream;
-    private readonly StreamWriter writer;
     private readonly int bufferSize = 1024;
+    private readonly int maxMessageSize;
     private readonly int timeout = 5000;
 
     private readonly IServiceProvider serviceProvider;
     private readonly DefaultMessageProcessor processor;
     private readonly ISocketMessageSerializer serializer;
     private readonly IConnectionManager connectionManager;
-    private readonly ManualResetEventSlim syncSemaphore = new ManualResetEventSlim();
+    private readonly SemaphoreSlim requestSemaphore = new(1, 1);
+    private readonly object synchronousHandlersLock = new();
+    private readonly SemaphoreSlim writeSemaphore = new(1, 1);
     private readonly ILogger<ISocketManager> logger;
 
     private readonly IEnumerable<Command> handlers;
@@ -61,9 +59,9 @@ public sealed class SocketManager : ISocketManager, IDisposable
     {
         this.socket = socket;
         this.stream = socket.GetStream();
-        this.writer = new StreamWriter(stream, Encoding.UTF8) { AutoFlush = true };
         this.id = id;
         this.bufferSize = config.BufferSize;
+        this.maxMessageSize = config.MaxMessageSize;
         this.timeout = config.Timeout;
         this.keepAliveThreshold = config.KeepAliveThreshold;
         this.keepAlivePeriod = config.KeepAlivePeriod;
@@ -106,8 +104,8 @@ public sealed class SocketManager : ISocketManager, IDisposable
     public void Dispose()
     {
         _keepAliveTimer?.Dispose();
-        syncSemaphore?.Dispose();
-        writer?.Dispose();
+        requestSemaphore.Dispose();
+        writeSemaphore.Dispose();
         stream?.Dispose();
         socket?.Close();
         socket?.Dispose();
@@ -134,7 +132,7 @@ public sealed class SocketManager : ISocketManager, IDisposable
 
             serializedData = await processor.CompressAndEncrypt(serializedData);
 
-            await stream.WriteAsync(serializedData, 0, serializedData.Length);
+            await SendPacketAsync(serializedData);
         }
         catch (Exception ex)
         {
@@ -151,7 +149,7 @@ public sealed class SocketManager : ISocketManager, IDisposable
     {
         byte[] serializedData = await processor.CompressAndEncrypt(ComputeHeader(command));
 
-        await stream.WriteAsync(serializedData, 0, serializedData.Length);
+        await SendPacketAsync(serializedData);
     }
 
     /// <summary>
@@ -162,41 +160,7 @@ public sealed class SocketManager : ISocketManager, IDisposable
     /// <returns>The response from the command.</returns>
     public async Task<TRes?> Send<TRes>(string command)
     {
-        syncSemaphore.Reset();
-        try
-        {
-            TRes? result = default;
-            synchronousHandlers.Add(new Command()
-            {
-                Name = command,
-                Handler = (TRes r) =>
-                {
-                    result = r;
-                    syncSemaphore.Set();
-                },
-            });
-
-            await Send(command);
-            syncSemaphore.Wait(timeout);
-
-            return result;
-        }
-        catch (Exception ex)
-        {
-            logger.LogError(ex, "Error sending data to the connected peer.");
-            return default;
-        }
-        finally
-        {
-            try
-            {
-                synchronousHandlers.Remove(synchronousHandlers.Last());
-            }
-            finally
-            {
-                syncSemaphore.Set();
-            }
-        }
+        return await SendAndWaitAsync<TRes>(command, () => Send(command));
     }
 
     /// <summary>
@@ -209,40 +173,7 @@ public sealed class SocketManager : ISocketManager, IDisposable
     /// <returns>The response from the command.</returns>
     public async Task<TRes?> Send<TReq, TRes>(string command, TReq data)
     {
-        try
-        {
-            TRes? result = default;
-            synchronousHandlers.Add(new Command()
-            {
-                Name = command,
-                Handler = (TRes r) =>
-                {
-                    result = r;
-                    syncSemaphore.Set();
-                },
-            });
-
-            await Send(command, data);
-            syncSemaphore.Wait(timeout);
-
-            return result;
-        }
-        catch (Exception ex)
-        {
-            logger.LogError(ex, "Error sending data to the connected peer.");
-            return default;
-        }
-        finally
-        {
-            try
-            {
-                synchronousHandlers.Remove(synchronousHandlers.Last());
-            }
-            finally
-            {
-                syncSemaphore.Set();
-            }
-        }
+        return await SendAndWaitAsync<TRes>(command, () => Send(command, data));
     }
 
     /// <summary>
@@ -254,20 +185,7 @@ public sealed class SocketManager : ISocketManager, IDisposable
     {
         try
         {
-            byte[] buffer = new byte[bufferSize];
-            List<byte> data = new List<byte>();
-            int size = 0;
-            do
-            {
-                size = await stream.ReadAsync(buffer, 0, buffer.Length, cancellationToken);
-                if (size > 0)
-                {
-                    data.AddRange(buffer.Take(size));
-                }
-            }
-            while (size > 0 && size >= bufferSize);
-
-            return [.. data];
+            return await MessageFrameProtocol.ReadAsync(stream, maxMessageSize, cancellationToken);
         }
         catch (OperationCanceledException)
         {
@@ -280,6 +198,59 @@ public sealed class SocketManager : ISocketManager, IDisposable
         }
     }
 
+    private async Task<TRes?> SendAndWaitAsync<TRes>(string command, Func<Task> send)
+    {
+        using var timeoutCancellation = new CancellationTokenSource(timeout);
+        var acquired = false;
+        Command? responseHandler = null;
+
+        try
+        {
+            await requestSemaphore.WaitAsync(timeoutCancellation.Token);
+            acquired = true;
+
+            var response = new TaskCompletionSource<TRes?>(TaskCreationOptions.RunContinuationsAsynchronously);
+            responseHandler = new Command
+            {
+                Name = command,
+                Handler = (TRes? result) => response.TrySetResult(result),
+            };
+
+            lock (synchronousHandlersLock)
+            {
+                synchronousHandlers.Add(responseHandler);
+            }
+
+            await send();
+            return await response.Task.WaitAsync(timeoutCancellation.Token);
+        }
+        catch (OperationCanceledException) when (timeoutCancellation.IsCancellationRequested)
+        {
+            logger.LogWarning("Timeout waiting for response to {Command}", command);
+            return default;
+        }
+        catch (Exception ex)
+        {
+            logger.LogError(ex, "Error sending data to the connected peer.");
+            return default;
+        }
+        finally
+        {
+            if (responseHandler != null)
+            {
+                lock (synchronousHandlersLock)
+                {
+                    synchronousHandlers.Remove(responseHandler);
+                }
+            }
+
+            if (acquired)
+            {
+                requestSemaphore.Release();
+            }
+        }
+    }
+
     /// <summary>
     /// Sends an internal message to the connected peer.
     /// </summary>
@@ -289,7 +260,7 @@ public sealed class SocketManager : ISocketManager, IDisposable
     {
         byte[] serializedData = await processor.CompressAndEncrypt(ComputeHeader(command, true));
 
-        await stream.WriteAsync(serializedData, 0, serializedData.Length);
+        await SendPacketAsync(serializedData);
     }
 
     /// <summary>
@@ -301,6 +272,11 @@ public sealed class SocketManager : ISocketManager, IDisposable
     {
         BeginKeepAlive(token);
         await MainLoop(token);
+    }
+
+    private async Task SendPacketAsync(byte[] packet)
+    {
+        await MessageFrameProtocol.WriteAsync(stream, packet, maxMessageSize, writeSemaphore);
     }
 
     private async Task MainLoop(CancellationToken token = default)
@@ -315,11 +291,6 @@ public sealed class SocketManager : ISocketManager, IDisposable
                     break;
                 }
 
-                if (data.SequenceEqual(BOM))
-                {
-                    continue;
-                }
-
                 data = await processor.DecryptAndDecompress(data);
 
                 if (data == null)
@@ -327,11 +298,11 @@ public sealed class SocketManager : ISocketManager, IDisposable
                     continue;
                 }
 
-                HandleMessage(data);
+                await HandleMessageAsync(data);
             }
             catch (Exception ex)
             {
-                Console.WriteLine($"Error: {ex.Message}");
+                logger.LogError(ex, "Error processing a message from the connected peer.");
             }
         }
     }
@@ -376,7 +347,7 @@ public sealed class SocketManager : ISocketManager, IDisposable
     /// Handles the received message and if its a valid command will invoke it.
     /// </summary>
     /// <param name="data">received data.</param>
-    internal void HandleMessage(byte[] data)
+    internal async Task HandleMessageAsync(byte[] data)
     {
         var (commandName, id, body, isInternal) = ParseHeader(data);
 
@@ -387,32 +358,32 @@ public sealed class SocketManager : ISocketManager, IDisposable
         }
         else
         {
-            handler = synchronousHandlers.FirstOrDefault(x => x.Name == commandName);
+            lock (synchronousHandlersLock)
+            {
+                handler = synchronousHandlers.FirstOrDefault(x => x.Name == commandName);
+            }
+
             handler ??= handlers.FirstOrDefault(x => x.Name == commandName);
         }
 
         if (handler != null)
         {
             using var scope = serviceProvider.CreateScope();
-            var actionType = handler.Handler.GetType();
             var commandParameterType = handler.Handler.Method.GetParameters()?.FirstOrDefault()?.ParameterType;
             var parameters = body.Length > 0 && commandParameterType != null ? serializer.Deserialize(body, commandParameterType) : default;
             List<object> arguments = new List<object>();
             foreach (var p in handler.Handler.Method.GetParameters())
             {
-                try
+                if (parameters is not null && p.ParameterType.IsInstanceOfType(parameters))
                 {
-                    if (p.ParameterType.IsAssignableTo(parameters?.GetType()))
-                    {
-                        handler.Caster ??= CreateCaster(p.ParameterType);
-
-                        var casted = handler.Caster(parameters);
-                        arguments.Add(casted);
-                        continue;
-                    }
+                    arguments.Add(parameters);
+                    continue;
                 }
-                catch
+
+                if (p.ParameterType.IsInstanceOfType(this))
                 {
+                    arguments.Add(this);
+                    continue;
                 }
 
                 var service = scope.ServiceProvider.GetService(p.ParameterType);
@@ -422,14 +393,28 @@ public sealed class SocketManager : ISocketManager, IDisposable
                     continue;
                 }
 
-                if (p.ParameterType.IsAssignableTo(typeof(ISocketManager)))
-                {
-                    arguments.Add(this);
-                    continue;
-                }
+                throw new InvalidOperationException($"Unable to resolve command parameter '{p.Name}' of type '{p.ParameterType}'.");
             }
 
-            handler.Handler.DynamicInvoke([.. arguments]);
+            var result = handler.Handler.DynamicInvoke([.. arguments]);
+            if (result is Task task)
+            {
+                await task;
+            }
+            else if (result is ValueTask valueTask)
+            {
+                await valueTask;
+            }
+            else if (result is not null &&
+                result.GetType().IsGenericType &&
+                result.GetType().GetGenericTypeDefinition() == typeof(ValueTask<>))
+            {
+                var asTask = result.GetType().GetMethod(nameof(ValueTask<int>.AsTask))?.Invoke(result, null) as Task;
+                if (asTask is not null)
+                {
+                    await asTask;
+                }
+            }
         }
     }
 
@@ -441,13 +426,7 @@ public sealed class SocketManager : ISocketManager, IDisposable
     /// <returns>the codified byte array.</returns>
     private byte[] ComputeHeader(string command, bool isinternal = false)
     {
-        var h = Encoding.ASCII.GetBytes(command);
-        var h2 = id.ToByteArray();
-        byte[] header = new byte[33];
-        Array.Copy(h, header, h.Length);
-        Array.Copy(h2, 0, header, 16, h2.Length);
-        header[32] = isinternal ? INTERNALCOMMAND : USERCOMMAND;
-        return header;
+        return SocketMessageHeader.Encode(command, id, isinternal);
     }
 
     /// <summary>
@@ -457,11 +436,7 @@ public sealed class SocketManager : ISocketManager, IDisposable
     /// <returns>A tuple of data contained in the header. The command Name, the Id of the peer connection, the body of the messasge and whether the command is internal.</returns>
     private (string command, Guid id, byte[] body, bool isInternal) ParseHeader(byte[] header)
     {
-        var command = Encoding.ASCII.GetString(header.Take(16).ToArray()).TrimEnd('\0');
-        var id = new Guid(header.Skip(16).Take(16).ToArray());
-        var isInternal = header[32] == INTERNALCOMMAND;
-        var body = header.Skip(33).ToArray();
-        return (command, id, body, isInternal);
+        return SocketMessageHeader.Parse(header);
     }
 
     /// <summary>

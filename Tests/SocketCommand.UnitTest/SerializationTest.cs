@@ -35,6 +35,28 @@ public class SerializationTest
     }
 
     [Test]
+    public void Deserialize_default_serializer_with_non_decorated_object_should_throw()
+    {
+        var serializer = new DefaultSocketMessageSerializer();
+
+        Assert.Throws<ArgumentException>(() =>
+        {
+            serializer.Deserialize([], typeof(NonDecoratedObject));
+        });
+    }
+
+    [Test]
+    public void Deserialize_default_serializer_with_truncated_payload_should_throw()
+    {
+        var serializer = new DefaultSocketMessageSerializer();
+
+        Assert.Throws<EndOfStreamException>(() =>
+        {
+            serializer.Deserialize([], typeof(DecoratedObject));
+        });
+    }
+
+    [Test]
     [TestCase("KtKF2MwEAQVIZWxsbw==")]
     public void Serialize_default_serializer_with_partially_decorated_object_only_ordered_should_serialize(string expected)
     {

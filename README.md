@@ -47,10 +47,10 @@ Define your settings in `appsettings.json`:
   "SocketCommand": {
     "Port": 5000,
     "BufferSize": 1024,
+    "MaxMessageSize": 4194304,
     "UdpPort": 5052,
     "UdpSecret": "s3cr3t!",
-    "AESKey": "jiwlQEjVDC67rIbte8n0XoZZzgXE4cSnRlj81YZaAf4=",
-    "AESIV": "ivgVH9nmCwAafSK2jhyA1Q=="
+    "AESKey": "jiwlQEjVDC67rIbte8n0XoZZzgXE4cSnRlj81YZaAf4="
   }
 }
 ```
@@ -59,9 +59,14 @@ Define your settings in `appsettings.json`:
 | ------------------ | ------------------------------------------------------------------- |
 | `Port`             | TCP server port. Use `0` for a random port.                         |
 | `BufferSize`       | Size of the read buffer. Default: `1024`.                           |
+| `MaxMessageSize`   | Maximum encoded TCP frame size in bytes. Default: `4194304` (4 MiB). |
 | `UdpPort`          | Port for UDP discovery.                                             |
 | `UdpSecret`        | Shared secret to verify discovery packets. Must match on both ends. |
-| `AESKey` / `AESIV` | 🔐 AES encryption key and IV. Both must match across peers.         |
+| `AESKey`           | Base64 AES key for AES-GCM. Must match across peers; a fresh nonce is generated for every message. |
+
+The key shown above is an example value. Replace it with a private key from a secrets store for real deployments. `AESIV` is retained for configuration compatibility but is ignored by AES-GCM.
+
+TCP messages use a 4-byte big-endian length prefix. Both peers must use this framing format; this is a wire protocol change from earlier package versions.
 
 ---
 # 💄 Decorating Entities

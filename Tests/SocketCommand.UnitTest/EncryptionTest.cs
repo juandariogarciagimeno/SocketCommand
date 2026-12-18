@@ -1,106 +1,79 @@
 using Microsoft.Extensions.Options;
-using Moq;
 using SocketCommand.Hosting.Config;
 using SocketCommand.Hosting.Defaults;
+using System.Security.Cryptography;
 using System.Text;
 
-namespace SocketCommand.UnitTest
+namespace SocketCommand.UnitTest;
+
+[TestFixture]
+public class EncryptionTest
 {
+    private static readonly string ValidKey = Convert.ToBase64String(Enumerable.Range(0, 32).Select(value => (byte)value).ToArray());
 
-    [TestFixture]
-    public class EncryptionTest
+    [Test]
+    public async Task Encrypt_and_decrypt_round_trip()
     {
-        private static SocketConfiguration _validConfigData = new SocketConfiguration()
-        {
-            AESKey = "jiwlQEjVDC67rIbte8n0XoZZzgXE4cSnRlj81YZaAf4=",
-            AESIV = "ivgVH9nmCwAafSK2jhyA1Q=="
-        };
+        var encryptor = CreateEncryptor(ValidKey);
+        var plaintext = Encoding.UTF8.GetBytes("SocketCommand authenticated message");
 
-        private static SocketConfiguration _invalidConfigData = new SocketConfiguration()
-        {
-            AESKey = "YmFka2V5",//badkey
-            AESIV = "YmFkaXY=",//badiv
-        };
+        var encrypted = await encryptor.Encrypt(plaintext);
+        var decrypted = await encryptor.Decrypt(encrypted);
 
-        [Test]
-        [TestCase("Hello World", "Je1kTx/QUWMQdcESJP513g==")]
-        public async Task Encrypt_default_encryptor_valid_custom_key(string data, string expected)
-        {
-            var configMock = new Mock<IOptions<SocketConfiguration>>();
-            configMock.Setup(x => x.Value).Returns(_validConfigData);
+        Assert.That(decrypted, Is.EqualTo(plaintext));
+        Assert.That(encrypted.Length, Is.EqualTo(12 + 16 + plaintext.Length));
+    }
 
-            var encryptor = new DefaultSocketMessageAESEncryption(configMock.Object);
-            var encrypted = Convert.ToBase64String(await encryptor.Encrypt(Encoding.UTF8.GetBytes(data)));
+    [Test]
+    public async Task Encrypt_uses_a_different_nonce_for_each_message()
+    {
+        var encryptor = CreateEncryptor(ValidKey);
+        var plaintext = Encoding.UTF8.GetBytes("same message");
 
-            Assert.That(expected, Is.EqualTo(encrypted));
-        }
+        var first = await encryptor.Encrypt(plaintext);
+        var second = await encryptor.Encrypt(plaintext);
 
-        [Test]
-        [TestCase("Je1kTx/QUWMQdcESJP513g==", "Hello World")]
-        public async Task Decrypt_default_encryptor_valid_custom_key(string data, string expected)
-        {
-            var configMock = new Mock<IOptions<SocketConfiguration>>();
-            configMock.Setup(x => x.Value).Returns(_validConfigData);
+        Assert.That(first.AsSpan(0, 12).ToArray(), Is.Not.EqualTo(second.AsSpan(0, 12).ToArray()));
+        Assert.That(first, Is.Not.EqualTo(second));
+    }
 
-            var encryptor = new DefaultSocketMessageAESEncryption(configMock.Object);
-            var decrypted = Encoding.UTF8.GetString(await encryptor.Decrypt(Convert.FromBase64String(data)));
+    [Test]
+    public async Task Decrypt_rejects_modified_ciphertext_or_tag()
+    {
+        var encryptor = CreateEncryptor(ValidKey);
+        var encrypted = await encryptor.Encrypt(Encoding.UTF8.GetBytes("authenticated"));
+        encrypted[^1] ^= 0x01;
 
-            Assert.That(expected, Is.EqualTo(decrypted));
-        }
+        Assert.CatchAsync<CryptographicException>(async () => await encryptor.Decrypt(encrypted));
+    }
 
-        [Test]
-        [TestCase("Hello World", "6Q/EknSnMEJ5/BEDgT3NfA==")]
-        public async Task Encrypt_default_encryptor_default_key(string data, string expected)
-        {
-            var configMock = new Mock<IOptions<SocketConfiguration>>();
-            configMock.Setup(x => x.Value).Returns<SocketConfiguration>(null);
+    [Test]
+    public void Decrypt_rejects_truncated_payload()
+    {
+        var encryptor = CreateEncryptor(ValidKey);
 
-            var encryptor = new DefaultSocketMessageAESEncryption(configMock.Object);
-            var encrypted = Convert.ToBase64String(await encryptor.Encrypt(Encoding.UTF8.GetBytes(data)));
+        Assert.ThrowsAsync<CryptographicException>(async () => await encryptor.Decrypt(new byte[27]));
+    }
 
-            Assert.That(expected, Is.EqualTo(encrypted));
-        }
+    [Test]
+    public void Constructor_requires_an_explicit_key()
+    {
+        var options = Options.Create(new SocketConfiguration());
 
-        [Test]
-        [TestCase("6Q/EknSnMEJ5/BEDgT3NfA==", "Hello World")]
-        public async Task Decrypt_default_encryptor_default_key(string data, string expected)
-        {
-            var configMock = new Mock<IOptions<SocketConfiguration>>();
-            configMock.Setup(x => x.Value).Returns<SocketConfiguration>(null);
+        Assert.Throws<InvalidOperationException>(() => new DefaultSocketMessageAESEncryption(options));
+    }
 
-            var encryptor = new DefaultSocketMessageAESEncryption(configMock.Object);
-            var decrypted = Encoding.UTF8.GetString(await encryptor.Decrypt(Convert.FromBase64String(data)));
+    [TestCase("bad-key")]
+    [TestCase("AQ==")]
+    public void Constructor_rejects_invalid_key_encoding_or_size(string key)
+    {
+        var options = Options.Create(new SocketConfiguration { AESKey = key });
 
-            Assert.That(expected, Is.EqualTo(decrypted));
-        }
+        Assert.Throws<ArgumentException>(() => new DefaultSocketMessageAESEncryption(options));
+    }
 
-        [Test]
-        [TestCase("Hello World")]
-        public void Encrypt_default_encryptor_invalid_key(string data)
-        {
-            Assert.ThrowsAsync<ArgumentException>(async () =>
-            {
-                var configMock = new Mock<IOptions<SocketConfiguration>>();
-                configMock.Setup(x => x.Value).Returns(_invalidConfigData);
-
-                var encryptor = new DefaultSocketMessageAESEncryption(configMock.Object);
-                var encrypted = Convert.ToBase64String(await encryptor.Encrypt(Encoding.UTF8.GetBytes(data)));
-            });
-        }
-
-        [Test]
-        [TestCase("6Q/EknSnMEJ5/BEDgT3NfA==")]
-        public void Decrypt_default_encryptor_invalid_key(string data)
-        {
-            Assert.ThrowsAsync<ArgumentException>(async () =>
-            {
-                var configMock = new Mock<IOptions<SocketConfiguration>>();
-                configMock.Setup(x => x.Value).Returns(_invalidConfigData);
-
-                var encryptor = new DefaultSocketMessageAESEncryption(configMock.Object);
-                var decrypted = Encoding.UTF8.GetString(await encryptor.Decrypt(Convert.FromBase64String(data)));
-            });
-
-        }
+    private static DefaultSocketMessageAESEncryption CreateEncryptor(string key)
+    {
+        return new DefaultSocketMessageAESEncryption(Options.Create(new SocketConfiguration { AESKey = key }));
     }
 }

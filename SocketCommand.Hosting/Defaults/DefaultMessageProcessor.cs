@@ -36,24 +36,17 @@ internal class DefaultMessageProcessor
     /// <returns>The data compressed and serialized.</returns>
     internal async Task<byte[]> CompressAndEncrypt(byte[] data)
     {
-        try
+        if (compressor != null)
         {
-            if (compressor != null)
-            {
-                data = compressor.Compress(data);
-            }
-
-            if (encryptor != null)
-            {
-                data = await encryptor.Encrypt(data);
-            }
-
-            return data;
+            data = compressor.Compress(data);
         }
-        catch
+
+        if (encryptor != null)
         {
-            return [];
+            data = await encryptor.Encrypt(data);
         }
+
+        return data;
     }
 
     /// <summary>
@@ -63,25 +56,18 @@ internal class DefaultMessageProcessor
     /// <returns>The serialized object.</returns>
     internal async Task<byte[]> Serialize(object o)
     {
-        try
+        var data = serializer.Serialize(o);
+        if (compressor != null)
         {
-            var data = serializer.Serialize(o);
-            if (compressor != null)
-            {
-                data = compressor.Compress(data);
-            }
-
-            if (encryptor != null)
-            {
-                data = await encryptor.Encrypt(data);
-            }
-
-            return data;
+            data = compressor.Compress(data);
         }
-        catch
+
+        if (encryptor != null)
         {
-            return [];
+            data = await encryptor.Encrypt(data);
         }
+
+        return data;
     }
 
     /// <summary>
@@ -92,25 +78,17 @@ internal class DefaultMessageProcessor
     /// <returns>The deserialized object.</returns>
     internal async Task<object?> Deserialize(byte[] data, Type type)
     {
-        try
+        if (encryptor != null)
         {
-            if (encryptor != null)
-            {
-                data = await encryptor.Decrypt(data);
-            }
-
-            if (compressor != null)
-            {
-                data = compressor.Decompress(data);
-            }
-
-            var message = serializer.Deserialize(data, type);
-            return message;
+            data = await encryptor.Decrypt(data);
         }
-        catch
+
+        if (compressor != null)
         {
-            return default;
+            data = compressor.Decompress(data);
         }
+
+        return serializer.Deserialize(data, type);
     }
 
     /// <summary>
@@ -139,23 +117,16 @@ internal class DefaultMessageProcessor
     /// <returns>Processed data.</returns>
     internal async Task<byte[]> DecryptAndDecompress(byte[] data)
     {
-        try
+        if (encryptor != null)
         {
-            if (encryptor != null)
-            {
-                data = await encryptor.Decrypt(data);
-            }
-
-            if (compressor != null)
-            {
-                data = compressor.Decompress(data);
-            }
-
-            return data;
+            data = await encryptor.Decrypt(data);
         }
-        catch
+
+        if (compressor != null)
         {
-            return [];
+            data = compressor.Decompress(data);
         }
+
+        return data;
     }
 }

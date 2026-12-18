@@ -9,6 +9,7 @@ namespace SocketCommand.Hosting.Core;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
+using Microsoft.Extensions.Options;
 using SocketCommand.Abstractions.Interfaces;
 using SocketCommand.Hosting.Config;
 using SocketCommand.Hosting.Defaults;
@@ -44,6 +45,8 @@ public sealed class SocketHostBuilder : ISocketHostBuilder
         });
 
         serviceCollection.Configure<SocketConfiguration>(config.GetSection("SocketCommand"));
+        serviceCollection.AddSingleton<IValidateOptions<SocketConfiguration>, SocketConfigurationValidator>();
+        serviceCollection.AddOptions<SocketConfiguration>().ValidateOnStart();
     }
 
     /// <summary>

@@ -13,7 +13,6 @@ using Microsoft.Extensions.Options;
 using SocketCommand.Hosting.Config;
 using SocketCommand.Hosting.Defaults;
 using SocketCommand.Hosting.Models;
-using System.Diagnostics;
 using System.Net;
 using System.Net.Sockets;
 
@@ -59,17 +58,19 @@ internal class UdpHost : BackgroundService
     {
         try
         {
-            UdpReceiveResult remoteEP;
             logger.LogInformation("Starting UDP Listener on port: {port}", ((IPEndPoint?)udpServer.Client?.LocalEndPoint)?.Port ?? 0);
             while (!stoppingToken.IsCancellationRequested)
             {
-                remoteEP = await udpServer.ReceiveAsync(stoppingToken);
-                _ = Task.Run(() => TryRespond(remoteEP), stoppingToken);
+                var remoteEP = await udpServer.ReceiveAsync(stoppingToken);
+                await TryRespondAsync(remoteEP, stoppingToken);
             }
+        }
+        catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested)
+        {
         }
         catch (Exception ex)
         {
-            Console.WriteLine("UDPServerProc exception: " + ex);
+            logger.LogError(ex, "UDP discovery listener stopped after an error.");
         }
         finally
         {
@@ -82,36 +83,23 @@ internal class UdpHost : BackgroundService
     /// Tries to respond to the UDP request.
     /// </summary>
     /// <param name="remoteEP">UDP request peer.</param>
-    private async void TryRespond(UdpReceiveResult remoteEP)
+    private async Task TryRespondAsync(UdpReceiveResult remoteEP, CancellationToken cancellationToken)
     {
         try
         {
             logger.LogInformation("Received UDP message from {remoteEndPoint}", remoteEP.RemoteEndPoint.Address.ToString());
 
             var message = await processor.Deserialize<DiscoveryRequest>(remoteEP.Buffer);
-
-            if (message is DiscoveryRequest request)
+            var response = DiscoveryProtocol.CreateResponse(message, config.UdpSecret, config.Port);
+            if (response is not null)
             {
-                logger.LogInformation("Message is a DiscoveryRequest with secret key: {secretKey}", request.SecretKey);
-
-                if (request.SecretKey == config.UdpSecret)
-                {
-                    logger.LogInformation("Secret key is valid. Sending DiscoveryResponse.");
-
-                    var response = new DiscoveryResponse
-                    {
-                        TcpPort = config.Port,
-                    };
-
-                    var responseBuffer = await processor.Serialize(response);
-
-                    await udpServer.SendAsync(responseBuffer, remoteEP.RemoteEndPoint);
-                }
+                var responseBuffer = await processor.Serialize(response);
+                await udpServer.SendAsync(responseBuffer.AsMemory(), remoteEP.RemoteEndPoint, cancellationToken);
             }
         }
         catch (Exception ex)
         {
-            logger.LogError(ex, "Error processing UDP message from {remoteEndPoint}", remoteEP.RemoteEndPoint.Address.ToString());
+            logger.LogError(ex, "Error processing UDP message from {remoteEndPoint}", remoteEP.RemoteEndPoint.Address);
         }
     }
 }

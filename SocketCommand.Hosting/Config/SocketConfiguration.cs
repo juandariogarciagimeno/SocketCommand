@@ -47,12 +47,17 @@ public class SocketConfiguration
     public int BufferSize { get; set; } = 1024;
 
     /// <summary>
+    /// Gets or sets the maximum size, in bytes, of an encoded TCP message frame.
+    /// </summary>
+    public int MaxMessageSize { get; set; } = 4 * 1024 * 1024;
+
+    /// <summary>
     /// Gets or sets the AESKey to use for encryption.
     /// </summary>
     public string? AESKey { get; set; }
 
     /// <summary>
-    /// Gets or sets the AESIV to use for encryption.
+    /// Gets or sets the legacy AESIV setting. AES-GCM uses a fresh nonce per message and ignores this value.
     /// </summary>
     public string? AESIV { get; set; }
 }
