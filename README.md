@@ -68,7 +68,7 @@ Define your settings in `appsettings.json`:
 
 The key shown above is an example value. Replace it with a private key from a secrets store for real deployments. `AESIV` is retained for configuration compatibility but is ignored by AES-GCM.
 
-TCP messages use a 4-byte big-endian length prefix. Both peers must use this framing format; this is a wire protocol change from earlier package versions.
+TCP messages use a 4-byte big-endian length prefix. The fixed command header carries a correlation ID, and response messages are marked separately so multiple requests can be in flight on one connection. Both peers must use this framing and header format; this is a wire protocol change from earlier package versions.
 
 ---
 # 💄 Decorating Entities

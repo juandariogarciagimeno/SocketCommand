@@ -16,7 +16,7 @@ using System.Text;
 public class SocketManagerRequestTest
 {
     [Test]
-    public async Task Concurrent_requests_are_sent_one_at_a_time_and_receive_distinct_responses()
+    public async Task Concurrent_requests_are_correlated_to_their_responses_out_of_order()
     {
         const int requestCount = 8;
         var (client, peer) = await CreateConnectedClientsAsync();
@@ -26,26 +26,32 @@ public class SocketManagerRequestTest
         using (var socketManager = CreateSocketManager(client, serviceProvider, timeout: 5000))
         {
             var serializer = new DefaultSocketMessageSerializer();
-            var responses = Task.Run(async () =>
-            {
-                for (var responseId = 1; responseId <= requestCount; responseId++)
-                {
-                    var request = await MessageFrameProtocol.ReadAsync(peer.GetStream(), 1024);
-                    Assert.That(request, Is.Not.Null);
-
-                    var response = CreateMessage("request", CreateResponse(responseId), serializer);
-                    await socketManager.HandleMessageAsync(response);
-                }
-            });
-
             var requests = Enumerable.Range(0, requestCount)
-                .Select(_ => socketManager.Send<DecoratedObject>("request"))
+                .Select(requestId => socketManager.Send<DecoratedObject, DecoratedObject>("request", CreateResponse(requestId)))
                 .ToArray();
+
+            var receivedRequests = new List<(Guid CorrelationId, int RequestValue)>();
+            using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(5));
+            for (var requestIndex = 0; requestIndex < requestCount; requestIndex++)
+            {
+                var frame = await MessageFrameProtocol.ReadAsync(peer.GetStream(), 1024, timeout.Token);
+                Assert.That(frame, Is.Not.Null);
+                var parsedRequest = SocketMessageHeader.Parse(frame!);
+                var requestBody = (DecoratedObject)serializer.Deserialize(parsedRequest.Body, typeof(DecoratedObject))!;
+                receivedRequests.Add((parsedRequest.CorrelationId, requestBody.IntValue));
+            }
+
+            Assert.That(receivedRequests.Select(request => request.CorrelationId).Distinct().Count(), Is.EqualTo(requestCount));
+            foreach (var request in receivedRequests.AsEnumerable().Reverse())
+            {
+                var response = CreateMessage("request", request.CorrelationId, CreateResponse(request.RequestValue + 100), serializer);
+                await socketManager.HandleMessageAsync(response);
+            }
+
             var results = await Task.WhenAll(requests);
-            await responses;
 
             Assert.That(results, Has.All.Not.Null);
-            Assert.That(results.Select(result => result!.IntValue), Is.EquivalentTo(Enumerable.Range(1, requestCount)));
+            Assert.That(results.Select(result => result!.IntValue), Is.EquivalentTo(Enumerable.Range(100, requestCount)));
         }
     }
 
@@ -64,10 +70,15 @@ public class SocketManagerRequestTest
 
             var nextRequest = socketManager.Send<DecoratedObject>("next-request");
             using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(2));
-            var firstFrame = await MessageFrameProtocol.ReadAsync(peer.GetStream(), 1024, timeout.Token);
-            var secondFrame = await MessageFrameProtocol.ReadAsync(peer.GetStream(), 1024, timeout.Token);
-            Assert.That(firstFrame, Is.Not.Null);
-            Assert.That(secondFrame, Is.Not.Null);
+            var timedOutFrame = await MessageFrameProtocol.ReadAsync(peer.GetStream(), 1024, timeout.Token);
+            var nextRequestFrame = await MessageFrameProtocol.ReadAsync(peer.GetStream(), 1024, timeout.Token);
+            Assert.That(timedOutFrame, Is.Not.Null);
+            Assert.That(nextRequestFrame, Is.Not.Null);
+            var timedOutId = SocketMessageHeader.Parse(timedOutFrame!).CorrelationId;
+            var nextRequestId = SocketMessageHeader.Parse(nextRequestFrame!).CorrelationId;
+            Assert.That(timedOutId, Is.Not.EqualTo(Guid.Empty));
+            Assert.That(nextRequestId, Is.Not.EqualTo(Guid.Empty));
+            Assert.That(nextRequestId, Is.Not.EqualTo(timedOutId));
             await nextRequest;
         }
     }
@@ -129,14 +140,13 @@ public class SocketManagerRequestTest
         };
     }
 
-    private static byte[] CreateMessage(string command, DecoratedObject response, ISocketMessageSerializer serializer)
+    private static byte[] CreateMessage(string command, Guid correlationId, DecoratedObject response, ISocketMessageSerializer serializer)
     {
         var commandBytes = Encoding.ASCII.GetBytes(command);
         var body = serializer.Serialize(response);
         var message = new byte[33 + body.Length];
         commandBytes.CopyTo(message, 0);
-        Guid.NewGuid().ToByteArray().CopyTo(message, 16);
-        message[32] = 0x02;
+        SocketMessageHeader.Encode(command, correlationId, isResponse: true).CopyTo(message, 0);
         body.CopyTo(message, 33);
         return message;
     }

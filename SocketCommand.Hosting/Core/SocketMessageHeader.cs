@@ -18,8 +18,9 @@ internal static class SocketMessageHeader
     private const int CommandLength = 16;
     private const byte InternalCommand = 0x01;
     private const byte UserCommand = 0x02;
+    private const byte ResponseCommand = 0x03;
 
-    internal static byte[] Encode(string command, Guid connectionId, bool isInternal = false)
+    internal static byte[] Encode(string command, Guid correlationId, bool isInternal = false, bool isResponse = false)
     {
         ArgumentNullException.ThrowIfNull(command);
         if (command.Length is < 1 or > CommandLength || command.Any(character => character is < ' ' or > '~'))
@@ -29,12 +30,12 @@ internal static class SocketMessageHeader
 
         var header = new byte[Length];
         Encoding.ASCII.GetBytes(command).CopyTo(header, 0);
-        connectionId.ToByteArray().CopyTo(header, CommandLength);
-        header[Length - 1] = isInternal ? InternalCommand : UserCommand;
+        correlationId.ToByteArray().CopyTo(header, CommandLength);
+        header[Length - 1] = isInternal ? InternalCommand : isResponse ? ResponseCommand : UserCommand;
         return header;
     }
 
-    internal static (string Command, Guid ConnectionId, byte[] Body, bool IsInternal) Parse(byte[] data)
+    internal static (string Command, Guid CorrelationId, byte[] Body, bool IsInternal, bool IsResponse) Parse(byte[] data)
     {
         ArgumentNullException.ThrowIfNull(data);
         if (data.Length < Length)
@@ -67,7 +68,7 @@ internal static class SocketMessageHeader
         }
 
         var commandType = data[Length - 1];
-        if (commandType is not(InternalCommand or UserCommand))
+        if (commandType is not(InternalCommand or UserCommand or ResponseCommand))
         {
             throw new InvalidDataException($"Unknown command type: {commandType}.");
         }
@@ -76,6 +77,7 @@ internal static class SocketMessageHeader
             Encoding.ASCII.GetString(commandBytes[..commandLength]),
             new Guid(data.AsSpan(CommandLength, 16)),
             data.AsSpan(Length).ToArray(),
-            commandType == InternalCommand);
+            commandType == InternalCommand,
+            commandType == ResponseCommand);
     }
 }

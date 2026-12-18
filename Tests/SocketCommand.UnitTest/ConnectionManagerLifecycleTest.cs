@@ -49,6 +49,27 @@ public class ConnectionManagerLifecycleTest
         Assert.That(manager.Connections, Is.Empty);
     }
 
+    [Test]
+    public async Task Closing_connection_cancels_pending_request_and_removes_connection()
+    {
+        var (clients, peers) = await CreateConnectedClientsAsync(1);
+        using var provider = CreateServiceProvider();
+        var manager = (ConnectionManager)provider.GetRequiredService<IConnectionManager>();
+        var socket = manager.BeginSocket(clients[0]);
+
+        var pendingRequest = socket.Send<SocketCommand.UnitTest.Models.DecoratedObject>("waiting-response");
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(2));
+        var requestFrame = await MessageFrameProtocol.ReadAsync(peers[0].GetStream(), 1024, timeout.Token);
+        Assert.That(requestFrame, Is.Not.Null);
+
+        await manager.CloseConnection(socket).WaitAsync(timeout.Token);
+        var result = await pendingRequest.WaitAsync(timeout.Token);
+
+        Assert.That(result, Is.Null);
+        Assert.That(manager.Connections, Is.Empty);
+        peers[0].Dispose();
+    }
+
     private static ServiceProvider CreateServiceProvider()
     {
         var configuration = new SocketConfiguration

@@ -63,6 +63,10 @@ public class SocketHost : BackgroundService
                     var client = await listener.AcceptTcpClientAsync(stoppingToken);
                     connectionManager.BeginSocket(client);
                 }
+                catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested)
+                {
+                    break;
+                }
                 catch (Exception ex)
                 {
                     logger.LogError(ex, "Error accepting TCP connection: {message}", ex.Message);

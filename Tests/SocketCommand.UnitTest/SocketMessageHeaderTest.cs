@@ -7,17 +7,29 @@ using System.IO;
 public class SocketMessageHeaderTest
 {
     [Test]
-    public void Encode_and_parse_round_trip_command_connection_id_and_body()
+    public void Encode_and_parse_round_trip_command_correlation_id_and_body()
     {
-        var connectionId = Guid.NewGuid();
-        var header = SocketMessageHeader.Encode("1234567890ABCDEF", connectionId);
+        var correlationId = Guid.NewGuid();
+        var header = SocketMessageHeader.Encode("1234567890ABCDEF", correlationId);
         var message = header.Concat(new byte[] { 1, 2, 3 }).ToArray();
 
         var parsed = SocketMessageHeader.Parse(message);
 
         Assert.That(parsed.Command, Is.EqualTo("1234567890ABCDEF"));
-        Assert.That(parsed.ConnectionId, Is.EqualTo(connectionId));
+        Assert.That(parsed.CorrelationId, Is.EqualTo(correlationId));
         Assert.That(parsed.Body, Is.EqualTo(new byte[] { 1, 2, 3 }));
+        Assert.That(parsed.IsInternal, Is.False);
+        Assert.That(parsed.IsResponse, Is.False);
+    }
+
+    [Test]
+    public void Encode_and_parse_round_trip_response_flag()
+    {
+        var header = SocketMessageHeader.Encode("reply", Guid.NewGuid(), isResponse: true);
+
+        var parsed = SocketMessageHeader.Parse(header);
+
+        Assert.That(parsed.IsResponse, Is.True);
         Assert.That(parsed.IsInternal, Is.False);
     }
 

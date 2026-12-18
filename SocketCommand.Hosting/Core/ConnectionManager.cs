@@ -75,7 +75,8 @@ internal class ConnectionManager : IConnectionManager
             logger.LogInformation("Removing connection with id {id}", socket.Id);
             try
             {
-                await conn.Socket.SendInternal("disconnect");
+                using var gracefulShutdown = new CancellationTokenSource(TimeSpan.FromMilliseconds(Math.Clamp(config.Timeout, 100, 1000)));
+                await conn.Socket.SendInternal("disconnect", gracefulShutdown.Token);
             }
             catch (Exception ex)
             {
@@ -83,8 +84,21 @@ internal class ConnectionManager : IConnectionManager
             }
             finally
             {
-                conn.CancelToken.Cancel();
-                conn.CancelToken.Dispose();
+                try
+                {
+                    conn.CancelToken.Cancel();
+                }
+                finally
+                {
+                    try
+                    {
+                        conn.Socket.Dispose();
+                    }
+                    finally
+                    {
+                        conn.CancelToken.Dispose();
+                    }
+                }
             }
         }
     }
@@ -200,7 +214,7 @@ internal class ConnectionManager : IConnectionManager
     {
         Guid id = Guid.NewGuid();
         CancellationTokenSource tokenSource = new CancellationTokenSource();
-        SocketManager s = new SocketManager(client, serviceProvider, id, config);
+        SocketManager s = new SocketManager(client, serviceProvider, id, config, tokenSource.Token);
         var connection = new Connection(s, tokenSource);
         if (!connections.TryAdd(id, connection))
         {
@@ -235,8 +249,21 @@ internal class ConnectionManager : IConnectionManager
         {
             if (connections.TryRemove(id, out var removed))
             {
-                removed.CancelToken.Cancel();
-                removed.CancelToken.Dispose();
+                try
+                {
+                    removed.CancelToken.Cancel();
+                }
+                finally
+                {
+                    try
+                    {
+                        removed.Socket.Dispose();
+                    }
+                    finally
+                    {
+                        removed.CancelToken.Dispose();
+                    }
+                }
             }
         }
     }

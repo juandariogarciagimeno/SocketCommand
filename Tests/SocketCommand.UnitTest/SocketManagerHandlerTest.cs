@@ -107,6 +107,35 @@ public class SocketManagerHandlerTest
         }
     }
 
+    [Test]
+    public async Task Handler_response_inherits_incoming_correlation_id()
+    {
+        var command = new Command
+        {
+            Name = "ask",
+            Handler = new Func<ISocketManager, Task>(caller => caller.Send("reply")),
+        };
+
+        var (client, peer) = await CreateConnectedClientsAsync();
+        using (client)
+        using (peer)
+        using (var provider = CreateServiceProvider(command))
+        using (var socketManager = CreateSocketManager(client, provider))
+        {
+            var requestId = Guid.NewGuid();
+            await socketManager.HandleMessageAsync(SocketMessageHeader.Encode("ask", requestId));
+
+            using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(2));
+            var response = await MessageFrameProtocol.ReadAsync(peer.GetStream(), 1024, timeout.Token);
+            Assert.That(response, Is.Not.Null);
+
+            var parsedResponse = SocketMessageHeader.Parse(response!);
+            Assert.That(parsedResponse.Command, Is.EqualTo("reply"));
+            Assert.That(parsedResponse.CorrelationId, Is.EqualTo(requestId));
+            Assert.That(parsedResponse.IsResponse, Is.True);
+        }
+    }
+
     private static ServiceProvider CreateServiceProvider(Command command)
     {
         return new ServiceCollection()

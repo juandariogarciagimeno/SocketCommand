@@ -10,8 +10,10 @@ using Microsoft.Extensions.DependencyInjection;
 using System.Linq.Expressions;
 using System.Net.Sockets;
 using System.Text;
+using System.Diagnostics.CodeAnalysis;
 using SocketCommand.Hosting.Defaults;
 using System.Collections.Generic;
+using System.Collections.Concurrent;
 using Microsoft.Extensions.Logging;
 using SocketCommand.Hosting.Models;
 using SocketCommand.Abstractions.Interfaces;
@@ -20,6 +22,7 @@ using SocketCommand.Hosting.Config;
 /// <summary>
 /// SocketManager is a class that manages the socket connection and message processing.
 /// </summary>
+[SuppressMessage("Reliability", "CA2213:Disposable fields should be disposed", Justification = "The write gate may still be unwinding cancellation when the socket is disposed; disposing it here would race active WaitAsync/Release calls.")]
 public sealed class SocketManager : ISocketManager, IDisposable
 {
     private readonly TcpClient socket;
@@ -32,13 +35,13 @@ public sealed class SocketManager : ISocketManager, IDisposable
     private readonly DefaultMessageProcessor processor;
     private readonly ISocketMessageSerializer serializer;
     private readonly IConnectionManager connectionManager;
-    private readonly SemaphoreSlim requestSemaphore = new(1, 1);
-    private readonly object synchronousHandlersLock = new();
+    private readonly ConcurrentDictionary<Guid, Action<byte[]>> pendingRequests = new();
+    private readonly AsyncLocal<Guid> currentRequestId = new();
     private readonly SemaphoreSlim writeSemaphore = new(1, 1);
+    private readonly CancellationToken connectionCancellationToken;
     private readonly ILogger<ISocketManager> logger;
 
     private readonly IEnumerable<Command> handlers;
-    private readonly IList<Command> synchronousHandlers = [];
     private readonly IList<Command> internalHandlers = [];
 
     private readonly Guid id;
@@ -55,11 +58,12 @@ public sealed class SocketManager : ISocketManager, IDisposable
     /// <param name="serviceProvider">Service Provider.</param>
     /// <param name="id">Id of the connection.</param>
     /// <param name="config">Socket Configuration.</param>
-    public SocketManager(TcpClient socket, IServiceProvider serviceProvider, Guid id, SocketConfiguration config)
+    public SocketManager(TcpClient socket, IServiceProvider serviceProvider, Guid id, SocketConfiguration config, CancellationToken connectionCancellationToken = default)
     {
         this.socket = socket;
         this.stream = socket.GetStream();
         this.id = id;
+        this.connectionCancellationToken = connectionCancellationToken;
         this.bufferSize = config.BufferSize;
         this.maxMessageSize = config.MaxMessageSize;
         this.timeout = config.Timeout;
@@ -77,10 +81,7 @@ public sealed class SocketManager : ISocketManager, IDisposable
             new Command()
             {
                 Name = "disconnect",
-                Handler = () =>
-                {
-                    connectionManager.CloseConnection(this);
-                },
+                Handler = (Func<Task>)(() => connectionManager.CloseConnection(this)),
             },
             new Command()
             {
@@ -104,8 +105,6 @@ public sealed class SocketManager : ISocketManager, IDisposable
     public void Dispose()
     {
         _keepAliveTimer?.Dispose();
-        requestSemaphore.Dispose();
-        writeSemaphore.Dispose();
         stream?.Dispose();
         socket?.Close();
         socket?.Dispose();
@@ -125,7 +124,7 @@ public sealed class SocketManager : ISocketManager, IDisposable
         {
             ArgumentNullException.ThrowIfNull(data);
 
-            byte[] header = ComputeHeader(command);
+            byte[] header = ComputeHeader(command, correlationId: currentRequestId.Value, isResponse: currentRequestId.Value != Guid.Empty);
 
             var serializedData = serializer.Serialize(data);
             serializedData = header.Concat(serializedData).ToArray();
@@ -147,7 +146,7 @@ public sealed class SocketManager : ISocketManager, IDisposable
     /// <returns>A <see cref="Task"/>.</returns>
     public async Task Send(string command)
     {
-        byte[] serializedData = await processor.CompressAndEncrypt(ComputeHeader(command));
+        byte[] serializedData = await processor.CompressAndEncrypt(ComputeHeader(command, correlationId: currentRequestId.Value, isResponse: currentRequestId.Value != Guid.Empty));
 
         await SendPacketAsync(serializedData);
     }
@@ -160,7 +159,7 @@ public sealed class SocketManager : ISocketManager, IDisposable
     /// <returns>The response from the command.</returns>
     public async Task<TRes?> Send<TRes>(string command)
     {
-        return await SendAndWaitAsync<TRes>(command, () => Send(command));
+        return await SendAndWaitAsync<TRes>(command, (correlationId, token) => SendCorrelatedAsync(command, null, correlationId, token));
     }
 
     /// <summary>
@@ -173,7 +172,7 @@ public sealed class SocketManager : ISocketManager, IDisposable
     /// <returns>The response from the command.</returns>
     public async Task<TRes?> Send<TReq, TRes>(string command, TReq data)
     {
-        return await SendAndWaitAsync<TRes>(command, () => Send(command, data));
+        return await SendAndWaitAsync<TRes>(command, (correlationId, token) => SendCorrelatedAsync(command, data, correlationId, token));
     }
 
     /// <summary>
@@ -198,35 +197,41 @@ public sealed class SocketManager : ISocketManager, IDisposable
         }
     }
 
-    private async Task<TRes?> SendAndWaitAsync<TRes>(string command, Func<Task> send)
+    private async Task<TRes?> SendAndWaitAsync<TRes>(string command, Func<Guid, CancellationToken, Task> send)
     {
         using var timeoutCancellation = new CancellationTokenSource(timeout);
-        var acquired = false;
-        Command? responseHandler = null;
+        using var linkedCancellation = CancellationTokenSource.CreateLinkedTokenSource(timeoutCancellation.Token, connectionCancellationToken);
+        var correlationId = Guid.NewGuid();
+        var response = new TaskCompletionSource<TRes?>(TaskCreationOptions.RunContinuationsAsynchronously);
+        Action<byte[]> responseHandler = body =>
+        {
+            try
+            {
+                response.TrySetResult(body.Length > 0 ? (TRes?)serializer.Deserialize(body, typeof(TRes)) : default);
+            }
+            catch (Exception exception)
+            {
+                response.TrySetException(exception);
+            }
+        };
 
         try
         {
-            await requestSemaphore.WaitAsync(timeoutCancellation.Token);
-            acquired = true;
-
-            var response = new TaskCompletionSource<TRes?>(TaskCreationOptions.RunContinuationsAsynchronously);
-            responseHandler = new Command
+            if (!pendingRequests.TryAdd(correlationId, responseHandler))
             {
-                Name = command,
-                Handler = (TRes? result) => response.TrySetResult(result),
-            };
-
-            lock (synchronousHandlersLock)
-            {
-                synchronousHandlers.Add(responseHandler);
+                throw new InvalidOperationException("Could not register the request correlation id.");
             }
 
-            await send();
-            return await response.Task.WaitAsync(timeoutCancellation.Token);
+            await send(correlationId, linkedCancellation.Token);
+            return await response.Task.WaitAsync(linkedCancellation.Token);
         }
-        catch (OperationCanceledException) when (timeoutCancellation.IsCancellationRequested)
+        catch (OperationCanceledException) when (timeoutCancellation.IsCancellationRequested || connectionCancellationToken.IsCancellationRequested)
         {
-            logger.LogWarning("Timeout waiting for response to {Command}", command);
+            if (timeoutCancellation.IsCancellationRequested)
+            {
+                logger.LogWarning("Timeout waiting for response to {Command}", command);
+            }
+
             return default;
         }
         catch (Exception ex)
@@ -236,19 +241,20 @@ public sealed class SocketManager : ISocketManager, IDisposable
         }
         finally
         {
-            if (responseHandler != null)
-            {
-                lock (synchronousHandlersLock)
-                {
-                    synchronousHandlers.Remove(responseHandler);
-                }
-            }
-
-            if (acquired)
-            {
-                requestSemaphore.Release();
-            }
+            pendingRequests.TryRemove(correlationId, out _);
         }
+    }
+
+    private async Task SendCorrelatedAsync(string command, object? data, Guid correlationId, CancellationToken cancellationToken)
+    {
+        byte[] message = ComputeHeader(command, correlationId: correlationId);
+        if (data is not null)
+        {
+            message = message.Concat(serializer.Serialize(data)).ToArray();
+        }
+
+        message = await processor.CompressAndEncrypt(message);
+        await SendPacketAsync(message, cancellationToken);
     }
 
     /// <summary>
@@ -256,11 +262,11 @@ public sealed class SocketManager : ISocketManager, IDisposable
     /// </summary>
     /// <param name="command">Command name to invoke.</param>
     /// <returns>A <see cref="Task"/>.</returns>
-    internal async Task SendInternal(string command)
+    internal async Task SendInternal(string command, CancellationToken cancellationToken = default)
     {
         byte[] serializedData = await processor.CompressAndEncrypt(ComputeHeader(command, true));
 
-        await SendPacketAsync(serializedData);
+        await SendPacketAsync(serializedData, cancellationToken);
     }
 
     /// <summary>
@@ -274,9 +280,10 @@ public sealed class SocketManager : ISocketManager, IDisposable
         await MainLoop(token);
     }
 
-    private async Task SendPacketAsync(byte[] packet)
+    private async Task SendPacketAsync(byte[] packet, CancellationToken cancellationToken = default)
     {
-        await MessageFrameProtocol.WriteAsync(stream, packet, maxMessageSize, writeSemaphore);
+        using var linkedCancellation = CancellationTokenSource.CreateLinkedTokenSource(connectionCancellationToken, cancellationToken);
+        await MessageFrameProtocol.WriteAsync(stream, packet, maxMessageSize, writeSemaphore, linkedCancellation.Token);
     }
 
     private async Task MainLoop(CancellationToken token = default)
@@ -349,7 +356,17 @@ public sealed class SocketManager : ISocketManager, IDisposable
     /// <param name="data">received data.</param>
     internal async Task HandleMessageAsync(byte[] data)
     {
-        var (commandName, id, body, isInternal) = ParseHeader(data);
+        var (commandName, correlationId, body, isInternal, isResponse) = ParseHeader(data);
+
+        if (isResponse)
+        {
+            if (correlationId != Guid.Empty && pendingRequests.TryRemove(correlationId, out var pendingRequest))
+            {
+                pendingRequest(body);
+            }
+
+            return;
+        }
 
         Command? handler = null;
         if (isInternal)
@@ -358,12 +375,7 @@ public sealed class SocketManager : ISocketManager, IDisposable
         }
         else
         {
-            lock (synchronousHandlersLock)
-            {
-                handler = synchronousHandlers.FirstOrDefault(x => x.Name == commandName);
-            }
-
-            handler ??= handlers.FirstOrDefault(x => x.Name == commandName);
+            handler = handlers.FirstOrDefault(x => x.Name == commandName);
         }
 
         if (handler != null)
@@ -396,7 +408,18 @@ public sealed class SocketManager : ISocketManager, IDisposable
                 throw new InvalidOperationException($"Unable to resolve command parameter '{p.Name}' of type '{p.ParameterType}'.");
             }
 
-            var result = handler.Handler.DynamicInvoke([.. arguments]);
+            var previousRequestId = currentRequestId.Value;
+            currentRequestId.Value = correlationId;
+            object? result;
+            try
+            {
+                result = handler.Handler.DynamicInvoke([.. arguments]);
+            }
+            finally
+            {
+                currentRequestId.Value = previousRequestId;
+            }
+
             if (result is Task task)
             {
                 await task;
@@ -424,9 +447,9 @@ public sealed class SocketManager : ISocketManager, IDisposable
     /// <param name="command">Command Name.</param>
     /// <param name="isinternal">Whether the command is internal or user-made.</param>
     /// <returns>the codified byte array.</returns>
-    private byte[] ComputeHeader(string command, bool isinternal = false)
+    private byte[] ComputeHeader(string command, bool isinternal = false, Guid correlationId = default, bool isResponse = false)
     {
-        return SocketMessageHeader.Encode(command, id, isinternal);
+        return SocketMessageHeader.Encode(command, correlationId, isinternal, isResponse);
     }
 
     /// <summary>
@@ -434,7 +457,7 @@ public sealed class SocketManager : ISocketManager, IDisposable
     /// </summary>
     /// <param name="header">header data.</param>
     /// <returns>A tuple of data contained in the header. The command Name, the Id of the peer connection, the body of the messasge and whether the command is internal.</returns>
-    private (string command, Guid id, byte[] body, bool isInternal) ParseHeader(byte[] header)
+    private (string command, Guid correlationId, byte[] body, bool isInternal, bool isResponse) ParseHeader(byte[] header)
     {
         return SocketMessageHeader.Parse(header);
     }
