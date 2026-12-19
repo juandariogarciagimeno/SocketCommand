@@ -20,6 +20,7 @@ builder.AddSocketCommand((sb) =>
     .WithCommand("ping", async (ISocketManager caller) =>
     {
         Console.WriteLine("ping");
+        await Task.Delay(250);
         await caller.Send("ping");
     })
     .WithCommand("testdata", async (TestObject o) =>

@@ -101,6 +101,12 @@ Terminal 2:
 dotnet run --project Example/SocketCommand.Console2/SocketCommand.Console2.csproj
 ```
 
+Console2 sends one correlated ping by default. To also start the continuous one-way ping echo, run it with `--continuous-ping`:
+
+```powershell
+dotnet run --project Example/SocketCommand.Console2/SocketCommand.Console2.csproj -- --continuous-ping
+```
+
 ---
 # 💄 Decorating Entities
 

@@ -15,6 +15,7 @@ builder.AddSocketCommand()
     .WithCommand("ping", async (ISocketManager caller) =>
     {
         Console.WriteLine("ping");
+        await Task.Delay(250);
         await caller.Send("ping");
     });
 
@@ -48,6 +49,23 @@ if (connection is null)
     throw new InvalidOperationException("Could not reconnect to the Console example peer.");
 }
 await connection.Send<object>("ping");
+
+if (args.Contains("--continuous-ping", StringComparer.OrdinalIgnoreCase))
+{
+    Console.WriteLine("Starting continuous ping. Press Ctrl+C to stop.");
+    var stoppingToken = host.Services.GetRequiredService<IHostApplicationLifetime>().ApplicationStopping;
+    try
+    {
+        while (!stoppingToken.IsCancellationRequested)
+        {
+            await connection.Send("ping");
+            await Task.Delay(TimeSpan.FromSeconds(1), stoppingToken);
+        }
+    }
+    catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested)
+    {
+    }
+}
 
 await host.WaitForShutdownAsync();
 
