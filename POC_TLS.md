@@ -20,7 +20,7 @@ Set these options on every participating instance:
 }
 ```
 
-Provide `TlsCertificatePassword` using a secret configuration provider or environment variable. Do not put the password in committed settings files. The certificate bundle must include a private key. Since each instance uses its certificate both when accepting and initiating connections, certificates should allow both TLS server and client authentication. Add every expected peer's SHA-256 certificate thumbprint to the local trust list. Thumbprints can contain spaces or colons.
+Provide `TlsCertificatePassword` using a secret configuration provider or environment variable. Do not put the password in committed settings files. Relative certificate paths resolve from the application's output directory. The certificate bundle must include a private key. Since each instance uses its certificate both when accepting and initiating connections, certificates should allow both TLS server and client authentication. Add every expected peer's SHA-256 certificate thumbprint to the local trust list. Thumbprints can contain spaces or colons.
 
 The handshake fails if TLS is enabled on one side and not the other, or if either peer is not in the local trust list. This implementation does not fall back to plaintext. Certificate pinning trusts the exact certificate and checks its validity dates; it does not use CA-chain validation or revocation checking. Rotating a peer certificate requires updating the pins on the other peers.
 

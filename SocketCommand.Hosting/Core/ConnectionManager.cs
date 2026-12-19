@@ -49,7 +49,7 @@ internal class ConnectionManager : IConnectionManager, IDisposable
         if (this.config.TlsEnabled)
         {
             localCertificate = new X509Certificate2(
-                this.config.TlsCertificatePath!,
+                TlsCertificatePathResolver.Resolve(this.config.TlsCertificatePath!),
                 this.config.TlsCertificatePassword,
                 X509KeyStorageFlags.UserKeySet);
             if (!localCertificate.HasPrivateKey)

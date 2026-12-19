@@ -364,3 +364,5 @@ MigrationBackup/
 FodyWeavers.xsd
 /nupkgs/net8.0
 /.test-output
+Example/**/appsettings.Local.json
+Example/**/certificates/

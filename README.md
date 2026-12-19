@@ -69,7 +69,7 @@ Define your settings in `appsettings.json`:
 | `UdpSecret`        | Shared secret to verify discovery packets. Must match on both ends. |
 | `AESKey`           | Base64 AES key for AES-GCM. Must match across peers; a fresh nonce is generated for every message. |
 | `TlsEnabled` | Requires mutually authenticated TLS for TCP connections. Default: `false`. |
-| `TlsCertificatePath` | Path to this instance's PKCS#12 certificate bundle, including private key. |
+| `TlsCertificatePath` | Path to this instance's PKCS#12 certificate bundle, including private key. Relative paths resolve from the application's output directory. |
 | `TlsCertificatePassword` | Bundle password. Supply it through a secret provider or environment variable. |
 | `TrustedPeerCertificateThumbprints` | SHA-256 thumbprints of certificates trusted for peer connections. Each instance must trust the certificates presented by its peers. |
 
@@ -78,6 +78,28 @@ The key shown above is an example value. Replace it with a private key from a se
 TCP messages use a 4-byte big-endian length prefix. The fixed command header carries a correlation ID, and response messages are marked separately so multiple requests can be in flight on one connection. Both peers must use this framing and header format; this is a wire protocol change from earlier package versions.
 
 When TLS is enabled, every instance can still accept incoming connections and initiate outgoing connections. Each instance presents the same configured identity certificate in either direction and validates the other peer against its configured SHA-256 certificate pins. Add `TlsCertificatePassword` through the host's secret configuration provider instead of checking it into `appsettings.json`. AES-GCM message encryption remains independent and can be enabled alongside TLS.
+
+### Try the TLS console examples
+
+Generate a different self-signed certificate for each example and write their local trust pins:
+
+```powershell
+pwsh -File Example/Generate-DevCertificates.ps1
+```
+
+Then run `SocketCommand.Console` and `SocketCommand.Console2` in separate terminals. The PFX files and `appsettings.Local.json` files are local-only and ignored by Git. Console2 tries UDP discovery first and falls back to `127.0.0.1:5000` for this local demo if broadcast discovery is unavailable. These certificates and their generated passwords are for development only.
+
+Terminal 1:
+
+```powershell
+dotnet run --project Example/SocketCommand.Console/SocketCommand.Console.csproj
+```
+
+Terminal 2:
+
+```powershell
+dotnet run --project Example/SocketCommand.Console2/SocketCommand.Console2.csproj
+```
 
 ---
 # 💄 Decorating Entities

@@ -105,7 +105,7 @@ internal sealed class SocketConfigurationValidator : IValidateOptions<SocketConf
         {
             failures.Add($"{nameof(options.TlsCertificatePath)} is required when TLS is enabled.");
         }
-        else if (!File.Exists(options.TlsCertificatePath))
+        else if (!File.Exists(TlsCertificatePathResolver.Resolve(options.TlsCertificatePath)))
         {
             failures.Add($"{nameof(options.TlsCertificatePath)} must point to an existing certificate bundle.");
         }

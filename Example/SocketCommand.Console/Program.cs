@@ -1,10 +1,16 @@
 ﻿using Microsoft.Extensions.Hosting;
+using Microsoft.Extensions.Configuration;
 using SocketCommand.Abstractions.Interfaces;
 using SocketCommand.Hosting;
 using SocketCommand.Abstractions.Attributes;
 using SocketCommand.Compression._7Zip;
 
-var builder = Host.CreateDefaultBuilder(args);
+var builder = Host.CreateDefaultBuilder(args)
+    .ConfigureAppConfiguration((_, configuration) =>
+    {
+        configuration.AddJsonFile(Path.Combine(AppContext.BaseDirectory, "appsettings.json"), optional: false, reloadOnChange: false);
+        configuration.AddJsonFile(Path.Combine(AppContext.BaseDirectory, "appsettings.Local.json"), optional: true, reloadOnChange: false);
+    });
 builder.AddSocketCommand((sb) =>
 {
     sb

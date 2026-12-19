@@ -1,11 +1,14 @@
 ﻿using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
+using Microsoft.Extensions.Configuration;
 using SocketCommand.Abstractions.Interfaces;
 using SocketCommand.Hosting;
 using SocketCommand.Abstractions.Attributes;
 using SocketCommand.Compression._7Zip;
 
 var builder = Host.CreateApplicationBuilder(args);
+builder.Configuration.AddJsonFile(Path.Combine(AppContext.BaseDirectory, "appsettings.json"), optional: false, reloadOnChange: false);
+builder.Configuration.AddJsonFile(Path.Combine(AppContext.BaseDirectory, "appsettings.Local.json"), optional: true, reloadOnChange: false);
 builder.AddSocketCommand()
     .With7ZipCompression()
     .WithAESEncryption()
@@ -24,8 +27,13 @@ await Task.Delay(5000);
 var connectionManager = host.Services.GetRequiredService<IConnectionManager>();
 var discoveries = await connectionManager.Discover();
 var found = discoveries.FirstOrDefault();
-
-var connection = await connectionManager.ConnectTo(found.Address, found.Port);
+var targetAddress = found?.Address ?? "127.0.0.1";
+var targetPort = found?.Port ?? 5000;
+var connection = await connectionManager.ConnectTo(targetAddress, targetPort);
+if (connection is null)
+{
+    throw new InvalidOperationException("Could not connect to the Console example peer.");
+}
 
 var testObj = new TestObject() { Id = 3, Name = "Test" };
 await connection.Send("testdata", testObj);
@@ -34,8 +42,12 @@ await connectionManager.CloseConnection(connection);
 
 await Task.Delay(5000);
 
-connection = await connectionManager.ConnectTo(found.Address, found.Port);
-await connection.Send("ping");
+connection = await connectionManager.ConnectTo(targetAddress, targetPort);
+if (connection is null)
+{
+    throw new InvalidOperationException("Could not reconnect to the Console example peer.");
+}
+await connection.Send<object>("ping");
 
 await host.WaitForShutdownAsync();
 
