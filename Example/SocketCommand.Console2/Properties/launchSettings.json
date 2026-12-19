@@ -1,7 +1,8 @@
 {
   "profiles": {
     "SocketCommand.Console2": {
-      "commandName": "Project"
+      "commandName": "Project",
+      "commandLineArgs": "--continuous-ping"
     },
     "Container (Dockerfile)": {
       "commandName": "Docker"
