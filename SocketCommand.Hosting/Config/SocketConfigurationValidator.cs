@@ -7,6 +7,7 @@
 namespace SocketCommand.Hosting.Config;
 
 using Microsoft.Extensions.Options;
+using SocketCommand.Hosting.Core;
 
 /// <summary>
 /// Validates socket configuration values before the host starts.
@@ -27,9 +28,9 @@ internal sealed class SocketConfigurationValidator : IValidateOptions<SocketConf
             failures.Add($"{nameof(options.BufferSize)} must be greater than zero.");
         }
 
-        if (options.MaxMessageSize < 33)
+        if (options.MaxMessageSize < SocketMessageHeader.Length)
         {
-            failures.Add($"{nameof(options.MaxMessageSize)} must be at least 33 bytes to fit a message header.");
+            failures.Add($"{nameof(options.MaxMessageSize)} must be at least {SocketMessageHeader.Length} bytes to fit a message header.");
         }
 
         if (options.MaxDecompressedMessageSize <= 0)
@@ -52,6 +53,11 @@ internal sealed class SocketConfigurationValidator : IValidateOptions<SocketConf
             failures.Add($"{nameof(options.KeepAliveThreshold)} must be greater than zero.");
         }
 
+        if (options.UdpDiscoveryEnabled && string.IsNullOrWhiteSpace(options.UdpSecret))
+        {
+            failures.Add($"{nameof(options.UdpSecret)} is required when UDP discovery is enabled.");
+        }
+
         ValidateEncryption(options, failures);
         ValidateTls(options, failures);
 
@@ -72,6 +78,11 @@ internal sealed class SocketConfigurationValidator : IValidateOptions<SocketConf
         var hasIv = !string.IsNullOrWhiteSpace(options.AESIV);
         if (!hasKey)
         {
+            if (options.AesEncryptionEnabled)
+            {
+                failures.Add($"{nameof(options.AESKey)} is required when AES-GCM encryption is enabled.");
+            }
+
             if (hasIv)
             {
                 failures.Add($"{nameof(options.AESKey)} is required when the legacy {nameof(options.AESIV)} setting is supplied.");
@@ -109,6 +120,5 @@ internal sealed class SocketConfigurationValidator : IValidateOptions<SocketConf
         {
             failures.Add($"{nameof(options.TlsCertificatePath)} must point to an existing certificate bundle.");
         }
-
     }
 }

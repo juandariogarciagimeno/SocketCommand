@@ -1,14 +1,15 @@
-﻿<Project Sdk="Microsoft.NET.Sdk">
+<Project Sdk="Microsoft.NET.Sdk">
 
   <PropertyGroup>
-    <TargetFramework>net8.0</TargetFramework>
+    <TargetFramework>net10.0</TargetFramework>
     <ImplicitUsings>enable</ImplicitUsings>
     <Nullable>enable</Nullable>
+    <GenerateDocumentationFile>true</GenerateDocumentationFile>
   </PropertyGroup>
 
   <PropertyGroup>
     <PackageId>SocketCommand.Hosting</PackageId>
-    <Version>1.0.7</Version>
+    <Version>2.0.0</Version>
     <Authors>juandariogg</Authors>
     <Description>Hosting for socket command.</Description>
     <PackageIcon>favicon.png</PackageIcon>
@@ -16,7 +17,7 @@
     <PackageLicenseFile>LICENSE.txt</PackageLicenseFile>
     <PackageProjectUrl>https://github.com/juandariogarciagimeno/SocketCommand</PackageProjectUrl>
     <PackageTags>socket;networking;commands;communication;tcp;udp</PackageTags>
-    <OutputPath>$(SolutionDir)\nupkgs\</OutputPath>
+    <OutputPath>$(MSBuildThisFileDirectory)..\nupkgs\</OutputPath>
     <GeneratePackageOnBuild>true</GeneratePackageOnBuild>
     <CodeAnalysisRuleSet>..\stylecop.ruleset</CodeAnalysisRuleSet>
     <IncludeSymbols>true</IncludeSymbols>
@@ -26,6 +27,9 @@
 
   <ItemGroup>
     <None Include="..\README.md" Pack="true" PackagePath="\" />
+    <None Include="..\API_REFERENCE.md" Pack="true" PackagePath="\" />
+    <None Include="..\AI_INTEGRATION.md" Pack="true" PackagePath="\" />
+    <None Include="..\PROTOCOL.md" Pack="true" PackagePath="\" />
     <None Include="..\LICENSE.txt" Pack="true" PackagePath="\" />
     <None Include="..\favicon.png" Pack="true" PackagePath="\" Visible="false" />
     <AdditionalFiles Include="..\stylecop.json" Pack="false" />
@@ -37,8 +41,8 @@
   </ItemGroup>
 
   <ItemGroup>
-    <PackageReference Include="Microsoft.Extensions.Hosting" Version="9.0.4" />
-    <PackageReference Include="Microsoft.Extensions.Hosting.Abstractions" Version="9.0.4" />
+    <PackageReference Include="Microsoft.Extensions.Hosting" Version="10.0.16" />
+    <PackageReference Include="Microsoft.Extensions.Hosting.Abstractions" Version="10.0.16" />
     <PackageReference Include="StyleCop.Analyzers" Version="1.1.118">
       <PrivateAssets>all</PrivateAssets>
       <IncludeAssets>runtime; build; native; contentfiles; analyzers; buildtransitive</IncludeAssets>

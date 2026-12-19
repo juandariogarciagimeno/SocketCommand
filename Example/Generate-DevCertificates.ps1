@@ -142,7 +142,9 @@ function New-ExampleIdentity {
 function Write-LocalTlsSettings {
     param(
         [Parameter(Mandatory = $true)] [string] $ProjectPath,
-        [Parameter(Mandatory = $true)] [string] $Password
+        [Parameter(Mandatory = $true)] [string] $Password,
+        [Parameter(Mandatory = $true)] [string] $UdpSecret,
+        [Parameter(Mandatory = $true)] [string] $AESKey
     )
 
     $settings = [ordered]@{
@@ -150,6 +152,8 @@ function Write-LocalTlsSettings {
             TlsEnabled = $true
             TlsCertificatePath = 'certificates/peer.pfx'
             TlsCertificatePassword = $Password
+            UdpSecret = $UdpSecret
+            AESKey = $AESKey
         }
     }
 
@@ -167,9 +171,11 @@ if ($TrustGeneratedCertificates) {
 
 $console1Identity = New-ExampleIdentity -ProjectPath $console1Path
 $console2Identity = New-ExampleIdentity -ProjectPath $console2Path
+$udpSecret = [Convert]::ToBase64String([System.Security.Cryptography.RandomNumberGenerator]::GetBytes(32))
+$aesKey = [Convert]::ToBase64String([System.Security.Cryptography.RandomNumberGenerator]::GetBytes(32))
 
-Write-LocalTlsSettings -ProjectPath $console1Path -Password $console1Identity.Password
-Write-LocalTlsSettings -ProjectPath $console2Path -Password $console2Identity.Password
+Write-LocalTlsSettings -ProjectPath $console1Path -Password $console1Identity.Password -UdpSecret $udpSecret -AESKey $aesKey
+Write-LocalTlsSettings -ProjectPath $console2Path -Password $console2Identity.Password -UdpSecret $udpSecret -AESKey $aesKey
 
 if ($TrustGeneratedCertificates) {
     Add-ExampleCertificateToCurrentUserTrust -Identity $console1Identity

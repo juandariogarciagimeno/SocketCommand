@@ -5,7 +5,7 @@ using System.Collections;
 
 namespace SevenZip.CommandLineParser
 {
-	public enum SwitchType
+	internal enum SwitchType
 	{
 		Simple,
 		PostMinus,
@@ -14,7 +14,7 @@ namespace SevenZip.CommandLineParser
 		PostChar
 	}
 
-	public class SwitchForm
+	internal class SwitchForm
 	{
 		public string IDString;
 		public SwitchType Type;
@@ -43,7 +43,7 @@ namespace SevenZip.CommandLineParser
 		}
 	}
 
-	public class SwitchResult
+	internal class SwitchResult
 	{
 		public bool ThereIs;
 		public bool WithMinus;
@@ -55,7 +55,7 @@ namespace SevenZip.CommandLineParser
 		}
 	}
 
-	public class Parser
+	internal class Parser
 	{
 		public ArrayList NonSwitchStrings = new ArrayList();
 		SwitchResult[] _switches;
@@ -255,7 +255,7 @@ namespace SevenZip.CommandLineParser
 		}
 	}
 
-	public class CommandForm
+	internal class CommandForm
 	{
 		public string IDString = "";
 		public bool PostStringMode = false;

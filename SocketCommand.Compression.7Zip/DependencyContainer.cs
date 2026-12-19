@@ -2,6 +2,7 @@
 
 namespace SocketCommand.Compression._7Zip
 {
+    /// <summary>Provides extension methods for registering compression services.</summary>
     public static class DependencyContainer
     {
         /// <summary>

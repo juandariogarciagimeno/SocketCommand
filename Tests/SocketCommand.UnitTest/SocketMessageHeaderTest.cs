@@ -23,6 +23,18 @@ public class SocketMessageHeaderTest
     }
 
     [Test]
+    public void Encode_writes_correlation_id_in_canonical_network_byte_order()
+    {
+        var correlationId = Guid.Parse("00112233-4455-6677-8899-aabbccddeeff");
+
+        var header = SocketMessageHeader.Encode("ping", correlationId);
+
+        Assert.That(header.AsSpan(SocketMessageHeader.CommandOffset + 16, 16).ToArray(),
+            Is.EqualTo(Convert.FromHexString("00112233445566778899AABBCCDDEEFF")));
+        Assert.That(SocketMessageHeader.Parse(header).CorrelationId, Is.EqualTo(correlationId));
+    }
+
+    [Test]
     public void Encode_and_parse_round_trip_response_flag()
     {
         var header = SocketMessageHeader.Encode("reply", Guid.NewGuid(), isResponse: true);
@@ -45,14 +57,17 @@ public class SocketMessageHeaderTest
     [Test]
     public void Parse_rejects_truncated_headers()
     {
-        Assert.Throws<InvalidDataException>(() => SocketMessageHeader.Parse(new byte[32]));
+        Assert.Throws<InvalidDataException>(() => SocketMessageHeader.Parse(new byte[SocketMessageHeader.Length - 1]));
     }
 
     [Test]
     public void Parse_rejects_empty_command_name()
     {
         var header = new byte[SocketMessageHeader.Length];
-        header[^1] = 0x02;
+        header[0] = (byte)'S';
+        header[1] = (byte)'C';
+        header[SocketMessageHeader.VersionOffset] = SocketMessageHeader.CurrentVersion;
+        header[SocketMessageHeader.CommandTypeOffset] = 0x02;
 
         Assert.Throws<InvalidDataException>(() => SocketMessageHeader.Parse(header));
     }
@@ -61,16 +76,38 @@ public class SocketMessageHeaderTest
     public void Parse_rejects_unknown_command_type()
     {
         var header = SocketMessageHeader.Encode("ping", Guid.NewGuid());
-        header[^1] = 0x00;
+        header[SocketMessageHeader.CommandTypeOffset] = 0x00;
 
         Assert.Throws<InvalidDataException>(() => SocketMessageHeader.Parse(header));
+    }
+
+    [Test]
+    public void Parse_rejects_unsupported_protocol_version()
+    {
+        var header = SocketMessageHeader.Encode("ping", Guid.NewGuid());
+        header[SocketMessageHeader.VersionOffset] = SocketMessageHeader.CurrentVersion + 1;
+
+        var error = Assert.Throws<InvalidDataException>(() => SocketMessageHeader.Parse(header));
+
+        Assert.That(error!.Message, Does.Contain("version"));
+    }
+
+    [Test]
+    public void Parse_rejects_an_unversioned_legacy_header()
+    {
+        var header = SocketMessageHeader.Encode("ping", Guid.NewGuid());
+        header[0] = (byte)'p';
+
+        var error = Assert.Throws<InvalidDataException>(() => SocketMessageHeader.Parse(header));
+
+        Assert.That(error!.Message, Does.Contain("marker"));
     }
 
     [Test]
     public void Parse_rejects_nonzero_data_after_command_terminator()
     {
         var header = SocketMessageHeader.Encode("ping", Guid.NewGuid());
-        header[5] = 1;
+        header[SocketMessageHeader.CommandOffset + 5] = 1;
 
         Assert.Throws<InvalidDataException>(() => SocketMessageHeader.Parse(header));
     }

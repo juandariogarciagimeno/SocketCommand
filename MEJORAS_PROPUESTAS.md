@@ -100,9 +100,9 @@ Hay rutas de error que escriben directamente en consola en lugar de utilizar el 
 
 ### Compatibilidad de paquetes
 
-Los proyectos declaran `net8.0`, mientras que `SocketCommand.Hosting` y `SocketCommand.Abstractions` usan paquetes `Microsoft.Extensions.*` versión 9.0.4.
+El baseline inicial declaraba `net8.0` y mezclaba paquetes `Microsoft.Extensions.*` 9.0.4. Esta propuesta quedó resuelta en la preparación de la v2: todos los proyectos apuntan a `net10.0` y los paquetes Microsoft.Extensions usan 10.0.16. Los tres paquetes NuGet tienen versión `2.0.0`.
 
-**Propuesta:** revisar si esa combinación es intencional y probar explícitamente la restauración, compilación y consumo del paquete con .NET 8.
+**Estado:** resuelto; la v2 requiere .NET 10. La compilación de la solución y el consumo de los artefactos generados se verificaron localmente.
 
 ## Pruebas recomendadas
 
@@ -124,6 +124,10 @@ Las pruebas existentes se centran en serialización, cifrado y compresión. Ante
 4. Ciclo de vida de conexiones, cancelación y discovery UDP.
 5. Handlers asíncronos, observabilidad, documentación y compatibilidad de paquetes.
 
-## Nota sobre el estado de trabajo
+## Seguimiento de implementación
 
-Al crear este documento, `SocketCommand.Hosting/Core/SocketManager.cs` ya tenía cambios locales sin confirmar. Se conservaron al crear la rama; no se modificaron como parte de este análisis.
+En la rama `docs/analisis-mejoras-sockets` están implementados el framing con longitud y límites, la validación del encabezado versionado, correlación por ID, escrituras serializadas, AES-GCM, límites de descompresión, registro concurrente de conexiones, cierre con cancelación y timeout, discovery UDP asíncrono y validación de configuración. También se integra TLS mutuo con validación de confianza delegada al sistema operativo. Los handlers asíncronos se esperan, y ahora se valida y compila un adaptador al registrar cada handler. Se quitaron los secretos estáticos de la biblioteca y los ejemplos versionados; el script de desarrollo genera secretos locales aleatorios.
+
+Siguen pendientes o parciales: omitir compresión cuando no reduce el tamaño, definir una taxonomía pública de errores, ampliar las métricas con latencia y errores por categoría, revisar el consumo con versiones compatibles del runtime y diseñar negociación o migración entre versiones del protocolo. La v2 define y documenta el protocolo TCP versión 2, usa UUID en orden de bytes de red y rechaza versiones anteriores; no negocia compatibilidad. La referencia de API y la guía para asistentes de IA se incluyen en los tres paquetes NuGet.
+
+La suite pasó con 96 pruebas en esta actualización. Añadir tests a cada cambio sigue siendo parte del proceso.

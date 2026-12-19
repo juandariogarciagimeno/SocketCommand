@@ -2,7 +2,7 @@
 
 namespace SevenZip.Buffer
 {
-	public class OutBuffer
+	internal class OutBuffer
 	{
 		byte[] m_Buffer;
 		uint m_Pos;

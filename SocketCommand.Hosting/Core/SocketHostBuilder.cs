@@ -87,11 +87,14 @@ public sealed class SocketHostBuilder : ISocketHostBuilder
     /// <returns>The <see cref="SocketHostBuilder"/>.</returns>
     public ISocketHostBuilder WithCommand(string command, Delegate handler)
     {
-        services.AddSingleton(new Command()
+        ArgumentNullException.ThrowIfNull(handler);
+        var registeredCommand = new Command
         {
             Name = command,
             Handler = handler,
-        });
+        };
+        registeredCommand.Prepare();
+        services.AddSingleton(registeredCommand);
 
         return this;
     }
@@ -114,6 +117,7 @@ public sealed class SocketHostBuilder : ISocketHostBuilder
     /// <returns>The <see cref="SocketHostBuilder"/>.</returns>
     public ISocketHostBuilder WithAESEncryption()
     {
+        services.Configure<SocketConfiguration>(options => options.AesEncryptionEnabled = true);
         return WithEncryption<DefaultSocketMessageAESEncryption>();
     }
 
@@ -123,6 +127,7 @@ public sealed class SocketHostBuilder : ISocketHostBuilder
     /// <returns>The <see cref="SocketHostBuilder"/>.</returns>
     public ISocketHostBuilder WithUdpDiscovery()
     {
+        services.Configure<SocketConfiguration>(options => options.UdpDiscoveryEnabled = true);
         services.AddSingleton<UdpHost>();
         services.AddHostedService<UdpHost>();
         return this;

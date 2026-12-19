@@ -363,6 +363,7 @@ MigrationBackup/
 # Fody - auto-generated XML schema
 FodyWeavers.xsd
 /nupkgs/net8.0
+/nupkgs/net10.0
 /.test-output
 Example/**/appsettings.Local.json
 Example/**/certificates/

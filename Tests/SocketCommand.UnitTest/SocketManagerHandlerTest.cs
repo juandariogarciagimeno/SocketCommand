@@ -11,7 +11,6 @@ using SocketCommand.Hosting.Models;
 using SocketCommand.UnitTest.Models;
 using System.Net;
 using System.Net.Sockets;
-using System.Text;
 
 [TestFixture]
 public class SocketManagerHandlerTest
@@ -155,14 +154,8 @@ public class SocketManagerHandlerTest
 
     private static byte[] CreateMessage(string command)
     {
-        var commandBytes = Encoding.ASCII.GetBytes(command);
         var body = new DefaultSocketMessageSerializer().Serialize(DecoratedObject.Example);
-        var message = new byte[33 + body.Length];
-        commandBytes.CopyTo(message, 0);
-        Guid.NewGuid().ToByteArray().CopyTo(message, 16);
-        message[32] = 0x02;
-        body.CopyTo(message, 33);
-        return message;
+        return SocketMessageHeader.Encode(command, Guid.NewGuid()).Concat(body).ToArray();
     }
 
     private static async Task<(TcpClient Client, TcpClient Peer)> CreateConnectedClientsAsync()

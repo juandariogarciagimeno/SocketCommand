@@ -12,7 +12,7 @@ namespace SevenZip.Compression.LZMA
 		// static byte []kRepNextStates      = {8, 8, 8, 8, 8, 8, 8, 11, 11, 11, 11, 11};
 		// static byte []kShortRepNextStates = {9, 9, 9, 9, 9, 9, 9, 11, 11, 11, 11, 11};
 
-		public struct State
+		internal struct State
 		{
 			public uint Index;
 			public void Init() { Index = 0; }

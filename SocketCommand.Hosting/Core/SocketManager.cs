@@ -59,6 +59,7 @@ public sealed class SocketManager : ISocketManager, IDisposable
     /// <param name="serviceProvider">Service Provider.</param>
     /// <param name="id">Id of the connection.</param>
     /// <param name="config">Socket Configuration.</param>
+    /// <param name="connectionCancellationToken">Token used to cancel connection operations.</param>
     public SocketManager(TcpClient socket, IServiceProvider serviceProvider, Guid id, SocketConfiguration config, CancellationToken connectionCancellationToken = default)
         : this(socket, serviceProvider, id, config, connectionCancellationToken, socket.GetStream())
     {
@@ -199,7 +200,13 @@ public sealed class SocketManager : ISocketManager, IDisposable
     {
         try
         {
-            return await MessageFrameProtocol.ReadAsync(stream, maxMessageSize, cancellationToken);
+            var frame = await MessageFrameProtocol.ReadAsync(stream, maxMessageSize, cancellationToken);
+            if (frame is not null)
+            {
+                SocketCommandMetrics.FrameReceived();
+            }
+
+            return frame;
         }
         catch (OperationCanceledException)
         {
@@ -299,6 +306,7 @@ public sealed class SocketManager : ISocketManager, IDisposable
     {
         using var linkedCancellation = CancellationTokenSource.CreateLinkedTokenSource(connectionCancellationToken, cancellationToken);
         await MessageFrameProtocol.WriteAsync(stream, packet, maxMessageSize, writeSemaphore, linkedCancellation.Token);
+        SocketCommandMetrics.FrameSent();
     }
 
     private async Task MainLoop(CancellationToken token = default)
@@ -337,7 +345,7 @@ public sealed class SocketManager : ISocketManager, IDisposable
                 _ = Task.Run(
                     async () =>
                     {
-                        if (token.IsCancellationRequested || !socket.Connected)
+                        if (token.IsCancellationRequested)
                         {
                             return;
                         }
@@ -396,10 +404,10 @@ public sealed class SocketManager : ISocketManager, IDisposable
         if (handler != null)
         {
             using var scope = serviceProvider.CreateScope();
-            var commandParameterType = handler.Handler.Method.GetParameters()?.FirstOrDefault()?.ParameterType;
+            var commandParameterType = handler.Parameters.FirstOrDefault()?.ParameterType;
             var parameters = body.Length > 0 && commandParameterType != null ? serializer.Deserialize(body, commandParameterType) : default;
             List<object> arguments = new List<object>();
-            foreach (var p in handler.Handler.Method.GetParameters())
+            foreach (var p in handler.Parameters)
             {
                 if (parameters is not null && p.ParameterType.IsInstanceOfType(parameters))
                 {
@@ -428,7 +436,7 @@ public sealed class SocketManager : ISocketManager, IDisposable
             object? result;
             try
             {
-                result = handler.Handler.DynamicInvoke([.. arguments]);
+                result = handler.Invoke([.. arguments]);
             }
             finally
             {

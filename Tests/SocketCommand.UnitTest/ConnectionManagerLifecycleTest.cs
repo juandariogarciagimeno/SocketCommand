@@ -14,6 +14,17 @@ using System.Net.Sockets;
 public class ConnectionManagerLifecycleTest
 {
     [Test]
+    public void Discovery_fails_clearly_when_udp_secret_is_missing()
+    {
+        using var provider = CreateServiceProvider();
+        var manager = (ConnectionManager)provider.GetRequiredService<IConnectionManager>();
+
+        var error = Assert.ThrowsAsync<InvalidOperationException>(async () => await manager.Discover());
+
+        Assert.That(error!.Message, Does.Contain(nameof(SocketConfiguration.UdpSecret)));
+    }
+
+    [Test]
     public async Task Concurrent_closes_remove_a_connection_once_and_leave_no_active_entries()
     {
         var (clients, peers) = await CreateConnectedClientsAsync(6);

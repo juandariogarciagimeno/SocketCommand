@@ -89,6 +89,7 @@ internal class ConnectionManager : IConnectionManager, IDisposable
     {
         if (connections.TryRemove(socket.Id, out var conn))
         {
+            SocketCommandMetrics.ConnectionClosed();
             logger.LogInformation("Removing connection with id {id}", socket.Id);
             try
             {
@@ -163,6 +164,11 @@ internal class ConnectionManager : IConnectionManager, IDisposable
     /// <returns>A List of <see cref="DiscoveryResult"/>.</returns>
     public async Task<List<DiscoveryResult>> Discover(int? port = null, TimeSpan? timeout = null)
     {
+        if (string.IsNullOrWhiteSpace(config.UdpSecret))
+        {
+            throw new InvalidOperationException($"{nameof(SocketConfiguration.UdpSecret)} must be configured before using UDP discovery.");
+        }
+
         port ??= config.UdpPort;
         timeout ??= TimeSpan.FromSeconds(5);
         if (timeout <= TimeSpan.Zero)
@@ -288,6 +294,8 @@ internal class ConnectionManager : IConnectionManager, IDisposable
             throw new InvalidOperationException($"A connection with id {id} already exists.");
         }
 
+        SocketCommandMetrics.ConnectionStarted();
+
         tokenSource.Token.Register(s.Dispose);
 
         logger.LogInformation("New connection with id {id}", id);
@@ -332,6 +340,7 @@ internal class ConnectionManager : IConnectionManager, IDisposable
         {
             if (connections.TryRemove(connection.Socket.Id, out var removed))
             {
+                SocketCommandMetrics.ConnectionClosed();
                 try
                 {
                     removed.CancelToken.Cancel();
@@ -370,6 +379,7 @@ internal class ConnectionManager : IConnectionManager, IDisposable
         {
             if (connections.TryRemove(id, out var removed))
             {
+                SocketCommandMetrics.ConnectionClosed();
                 try
                 {
                     removed.CancelToken.Cancel();

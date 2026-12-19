@@ -1,9 +1,9 @@
-﻿# ⚡ SocketCommand
+# ⚡ SocketCommand
 
 [![NuGet](https://img.shields.io/nuget/v/SocketCommand.Hosting.svg?style=flat-square)](https://www.nuget.org/packages/SocketCommand.Hosting/)
 [![NuGet](https://img.shields.io/nuget/dt/SocketCommand.Hosting.svg?style=flat-square)](https://www.nuget.org/packages/SocketCommand.Hosting/)
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg?style=flat-square)](https://opensource.org/licenses/MIT)
-[![.NET](https://img.shields.io/badge/.NET-8%2B-blueviolet.svg?style=flat-square)](https://dotnet.microsoft.com/)
+[![.NET](https://img.shields.io/badge/.NET-10-blueviolet.svg?style=flat-square)](https://dotnet.microsoft.com/)
 
 
 SocketCommand is a modern, extensible NuGet package that makes **socket-based command communication** simple and powerful in .NET applications.
@@ -21,7 +21,9 @@ Built on top of **.NET hosting**, it supports:
 
 ## 📦 Installation
 
-SocketCommand consists of two packages:
+All packages are version `2.0.0` and target `.NET 10`. See [API_REFERENCE.md](API_REFERENCE.md) for the public API catalogue, [AI_INTEGRATION.md](AI_INTEGRATION.md) for integration guidance intended for AI coding assistants, [PROTOCOL.md](PROTOCOL.md) for the normative wire specification, and [CHANGELOG.md](CHANGELOG.md) for the full v2 change list.
+
+SocketCommand consists of three packages:
 
 | Package | Purpose |
 |--------|---------|
@@ -52,8 +54,8 @@ Define your settings in `appsettings.json`:
     "TlsEnabled": false,
     "TlsCertificatePath": "certificates/peer.pfx",
     "UdpPort": 5052,
-    "UdpSecret": "s3cr3t!",
-    "AESKey": "jiwlQEjVDC67rIbte8n0XoZZzgXE4cSnRlj81YZaAf4="
+    "UdpSecret": "<load-from-a-secret-provider>",
+    "AESKey": "<base64-key-from-a-secret-provider>"
   }
 }
 ```
@@ -65,17 +67,19 @@ Define your settings in `appsettings.json`:
 | `MaxMessageSize`   | Maximum encoded TCP frame size in bytes. Default: `4194304` (4 MiB). |
 | `MaxDecompressedMessageSize` | Maximum decompressed message size in bytes. Default: `16777216` (16 MiB). |
 | `UdpPort`          | Port for UDP discovery.                                             |
-| `UdpSecret`        | Shared secret to verify discovery packets. Must match on both ends. |
-| `AESKey`           | Base64 AES key for AES-GCM. Must match across peers; a fresh nonce is generated for every message. |
+| `UdpSecret`        | Shared secret required when `WithUdpDiscovery()` is enabled. No default is provided; it must match on both ends. |
+| `AESKey`           | Base64 AES key required when `WithAESEncryption()` is enabled. It must match across peers; a fresh nonce is generated for every message. |
 | `TlsEnabled` | Requires mutually authenticated TLS for TCP connections. Default: `false`. |
 | `TlsCertificatePath` | Path to this instance's PKCS#12 certificate bundle, including private key. Relative paths resolve from the application's output directory. |
 | `TlsCertificatePassword` | Bundle password. Supply it through a secret provider or environment variable. |
 
-The key shown above is an example value. Replace it with a private key from a secrets store for real deployments. `AESIV` is retained for configuration compatibility but is ignored by AES-GCM.
+Supply `UdpSecret` and `AESKey` through environment variables such as `SocketCommand__UdpSecret` and `SocketCommand__AESKey`, a secret provider, or another protected configuration source. Missing keys are rejected during startup when their feature is enabled. Do not copy the placeholders into settings. `AESKey` must be a Base64-encoded 16, 24, or 32 byte key. `AESIV` is retained for configuration compatibility but is ignored by AES-GCM.
 
-TCP messages use a 4-byte big-endian length prefix. The fixed command header carries a correlation ID, and response messages are marked separately so multiple requests can be in flight on one connection. Both peers must use this framing and header format; this is a wire protocol change from earlier package versions.
+TCP messages use a 4-byte big-endian length prefix. Protocol version 2 starts each fixed command header with the `SC` marker and a version byte, followed by a correlation ID and response marker so multiple requests can be in flight on one connection. Both peers must use the same protocol version; peers using an unversioned header or protocol version 1 are incompatible and rejected.
 
 When TLS is enabled, every instance can still accept incoming connections and initiate outgoing connections. Each instance presents its configured identity certificate in either direction. Peer certificate chain and hostname validation use the operating system's TLS policy and trusted certificate stores. Add `TlsCertificatePassword` through the host's secret configuration provider instead of checking it into `appsettings.json`. AES-GCM message encryption remains independent and can be enabled alongside TLS.
+
+The `SocketCommand` meter exposes active connection count, opened/closed connection counters, and sent/received frame counters through `System.Diagnostics.Metrics`.
 
 ### Try the TLS console examples
 
@@ -85,7 +89,7 @@ Generate a different self-signed certificate for each example and install them i
 pwsh -File Example/Generate-DevCertificates.ps1 -TrustGeneratedCertificates
 ```
 
-The switch installs the two generated self-signed certificates into the current user's trusted root store so the OS TLS policy accepts them. Windows shows its security confirmation when a new root is trusted; this is intentional and the script does not suppress it. To avoid a prompt, use a certificate chain already trusted by the machine or have an administrator deploy the development CA through managed machine policy. The script removes the previous example certificates from that store when regenerating them. The PFX files and `appsettings.Local.json` files are local-only and ignored by Git. Console2 tries UDP discovery first and falls back to `127.0.0.1:5000` for this local demo if broadcast discovery is unavailable. These certificates and their generated passwords are for development only.
+The script generates shared random secrets for UDP discovery and AES-GCM and writes them with the local TLS settings into each `appsettings.Local.json`. Those files are ignored by Git. The switch installs the two generated self-signed certificates into the current user's trusted root store so the OS TLS policy accepts them. Windows shows its security confirmation when a new root is trusted; this is intentional and the script does not suppress it. To avoid a prompt, use a certificate chain already trusted by the machine or have an administrator deploy the development CA through managed machine policy. The script removes the previous example certificates from that store when regenerating them. Console2 tries UDP discovery first and falls back to `127.0.0.1:5000` for this local demo if broadcast discovery is unavailable. The certificates and generated secrets are for development only.
 
 Terminal 1:
 
@@ -199,5 +203,5 @@ and register them via generics or manual DI.
 
 # 🛠️ Requirements
 
-- .NET 8
+- .NET 10
 - Works in console apps, Windows services, and ASP.NET Core projects

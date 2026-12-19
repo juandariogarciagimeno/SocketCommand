@@ -39,7 +39,7 @@ public class SocketConfiguration
     /// <summary>
     /// Gets or sets the secret key for UDP connection.
     /// </summary>
-    public string UdpSecret { get; set; } = "s3cr3t!";
+    public string? UdpSecret { get; set; }
 
     /// <summary>
     /// Gets or sets the BufferSize for TCP Messages.
@@ -82,4 +82,13 @@ public class SocketConfiguration
     /// </summary>
     public string? TlsCertificatePassword { get; set; }
 
+    /// <summary>
+    /// Gets or sets whether UDP discovery is enabled by the host builder.
+    /// </summary>
+    internal bool UdpDiscoveryEnabled { get; set; }
+
+    /// <summary>
+    /// Gets or sets whether the built-in AES-GCM provider is enabled by the host builder.
+    /// </summary>
+    internal bool AesEncryptionEnabled { get; set; }
 }

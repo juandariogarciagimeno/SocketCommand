@@ -2,8 +2,12 @@
 
 namespace SocketCommand.Compression._7Zip
 {
+    /// <summary>Exposes low-level LZMA compression and decompression operations.</summary>
     public static class SevenZipCompressor
     {
+        /// <summary>Compresses data using LZMA.</summary>
+        /// <param name="data">Input bytes.</param>
+        /// <returns>Compressed bytes.</returns>
         public static byte[] CompressLZMA(byte[] data)
         {
             if (data.Length == 0)
@@ -27,6 +31,9 @@ namespace SocketCommand.Compression._7Zip
 
             return outputStream.ToArray();
         }
+        /// <summary>Decompresses LZMA data without an explicit output-size limit.</summary>
+        /// <param name="data">Compressed bytes.</param>
+        /// <returns>Decompressed bytes.</returns>
         public static byte[] DecompressLZMA(byte[] data)
         {
             try
@@ -39,6 +46,10 @@ namespace SocketCommand.Compression._7Zip
             }
         }
 
+        /// <summary>Decompresses LZMA data while enforcing a maximum output size.</summary>
+        /// <param name="data">Compressed bytes.</param>
+        /// <param name="maxOutputSize">Maximum number of decompressed bytes.</param>
+        /// <returns>Decompressed bytes.</returns>
         public static byte[] DecompressLZMA(byte[] data, int maxOutputSize)
         {
             try

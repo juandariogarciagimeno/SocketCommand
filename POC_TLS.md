@@ -1,6 +1,6 @@
 # TLS transport
 
-Branch: `poc/tls-transport`.
+Originally implemented on `poc/tls-transport`; now integrated into `docs/analisis-mejoras-sockets`.
 
 This branch integrates mutually authenticated TLS into the TCP transport while preserving the peer-to-peer model: every instance can both accept incoming connections and initiate outgoing connections. Each side presents its configured identity certificate. Peer certificate chain and hostname validation are delegated to the operating system's TLS policy and certificate trust stores. TLS 1.2 and TLS 1.3 are enabled; the TLS handshake is bounded by the configured `Timeout`.
 

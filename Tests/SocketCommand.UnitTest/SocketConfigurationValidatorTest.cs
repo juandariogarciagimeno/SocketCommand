@@ -16,12 +16,23 @@ public class SocketConfigurationValidatorTest
         Assert.That(result.Succeeded, Is.True);
     }
 
+    [Test]
+    public void Validate_requires_a_udp_secret_when_discovery_is_enabled()
+    {
+        var options = new SocketConfiguration { UdpDiscoveryEnabled = true };
+
+        var result = validator.Validate(Options.DefaultName, options);
+
+        Assert.That(result.Failed, Is.True);
+        Assert.That(result.Failures, Has.Some.Contains(nameof(options.UdpSecret)));
+    }
+
     [TestCase("Port", -1)]
     [TestCase("Port", 65536)]
     [TestCase("UdpPort", -1)]
     [TestCase("UdpPort", 65536)]
     [TestCase("BufferSize", 0)]
-    [TestCase("MaxMessageSize", 32)]
+    [TestCase("MaxMessageSize", 35)]
     [TestCase("MaxDecompressedMessageSize", 0)]
     [TestCase("Timeout", 0)]
     [TestCase("KeepAlivePeriod", 0)]
@@ -67,6 +78,17 @@ public class SocketConfigurationValidatorTest
     public void Validate_requires_a_key_when_legacy_iv_is_supplied()
     {
         var options = new SocketConfiguration { AESIV = Convert.ToBase64String(new byte[16]) };
+
+        var result = validator.Validate(Options.DefaultName, options);
+
+        Assert.That(result.Failed, Is.True);
+        Assert.That(result.Failures, Has.Some.Contains(nameof(options.AESKey)));
+    }
+
+    [Test]
+    public void Validate_requires_an_aes_key_when_builtin_encryption_is_enabled()
+    {
+        var options = new SocketConfiguration { AesEncryptionEnabled = true };
 
         var result = validator.Validate(Options.DefaultName, options);
 

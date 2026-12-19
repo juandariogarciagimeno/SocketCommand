@@ -10,7 +10,6 @@ using SocketCommand.Hosting.Defaults;
 using SocketCommand.UnitTest.Models;
 using System.Net;
 using System.Net.Sockets;
-using System.Text;
 
 [TestFixture]
 public class SocketManagerRequestTest
@@ -142,12 +141,7 @@ public class SocketManagerRequestTest
 
     private static byte[] CreateMessage(string command, Guid correlationId, DecoratedObject response, ISocketMessageSerializer serializer)
     {
-        var commandBytes = Encoding.ASCII.GetBytes(command);
         var body = serializer.Serialize(response);
-        var message = new byte[33 + body.Length];
-        commandBytes.CopyTo(message, 0);
-        SocketMessageHeader.Encode(command, correlationId, isResponse: true).CopyTo(message, 0);
-        body.CopyTo(message, 33);
-        return message;
+        return SocketMessageHeader.Encode(command, correlationId, isResponse: true).Concat(body).ToArray();
     }
 }

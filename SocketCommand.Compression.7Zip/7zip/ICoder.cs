@@ -20,7 +20,7 @@ namespace SevenZip
 		public InvalidParamException(): base("Invalid Parameter") { }
 	}
 
-	public interface ICodeProgress
+	internal interface ICodeProgress
 	{
 		/// <summary>
 		/// Callback progress.
@@ -34,7 +34,7 @@ namespace SevenZip
 		void SetProgress(Int64 inSize, Int64 outSize);
 	};
 
-	public interface ICoder
+	internal interface ICoder
 	{
 		/// <summary>
 		/// Codes streams.
@@ -62,7 +62,7 @@ namespace SevenZip
 	};
 
 	/*
-	public interface ICoder2
+	internal interface ICoder2
 	{
 		 void Code(ISequentialInStream []inStreams,
 				const UInt64 []inSizes, 
@@ -75,7 +75,7 @@ namespace SevenZip
 	/// <summary>
 	/// Provides the fields that represent properties idenitifiers for compressing.
 	/// </summary>
-	public enum CoderPropID
+	internal enum CoderPropID
 	{
 		/// <summary>
 		/// Specifies default property.
@@ -140,17 +140,17 @@ namespace SevenZip
 	};
 
 
-	public interface ISetCoderProperties
+	internal interface ISetCoderProperties
 	{
 		void SetCoderProperties(CoderPropID[] propIDs, object[] properties);
 	};
 
-	public interface IWriteCoderProperties
+	internal interface IWriteCoderProperties
 	{
 		void WriteCoderProperties(System.IO.Stream outStream);
 	}
 
-	public interface ISetDecoderProperties
+	internal interface ISetDecoderProperties
 	{
 		void SetDecoderProperties(byte[] properties);
 	}

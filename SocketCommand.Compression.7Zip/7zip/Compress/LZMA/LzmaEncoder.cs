@@ -6,7 +6,7 @@ namespace SevenZip.Compression.LZMA
 {
 	using RangeCoder;
 
-	public class Encoder : ICoder, ISetCoderProperties, IWriteCoderProperties
+	internal class Encoder : ICoder, ISetCoderProperties, IWriteCoderProperties
 	{
 		enum EMatchFinderType
 		{
@@ -67,7 +67,7 @@ namespace SevenZip.Compression.LZMA
 
 		class LiteralEncoder
 		{
-			public struct Encoder2
+			internal struct Encoder2
 			{
 				BitEncoder[] m_Encoders;
 
