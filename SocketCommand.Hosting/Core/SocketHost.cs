@@ -11,6 +11,7 @@ using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
 using SocketCommand.Abstractions.Interfaces;
 using SocketCommand.Hosting.Config;
+using System.Collections.Concurrent;
 using System.Net;
 using System.Net.Sockets;
 
@@ -22,6 +23,8 @@ public class SocketHost : BackgroundService
     private readonly TcpListener listener;
     private readonly ConnectionManager connectionManager;
     private readonly ILogger<SocketHost> logger;
+    private readonly ConcurrentDictionary<long, Task> pendingHandshakes = new();
+    private long nextHandshakeId;
 
     /// <summary>
     /// Initializes a new instance of the <see cref="SocketHost"/> class.
@@ -61,7 +64,14 @@ public class SocketHost : BackgroundService
                 try
                 {
                     var client = await listener.AcceptTcpClientAsync(stoppingToken);
-                    connectionManager.BeginSocket(client);
+                    var handshakeId = Interlocked.Increment(ref nextHandshakeId);
+                    var handshake = ProcessAcceptedClientAsync(client, stoppingToken);
+                    pendingHandshakes[handshakeId] = handshake;
+                    _ = handshake.ContinueWith(
+                        _ => pendingHandshakes.TryRemove(handshakeId, out var _),
+                        CancellationToken.None,
+                        TaskContinuationOptions.ExecuteSynchronously,
+                        TaskScheduler.Default);
                 }
                 catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested)
                 {
@@ -81,6 +91,31 @@ public class SocketHost : BackgroundService
         {
             listener.Stop();
             listener.Dispose();
+            try
+            {
+                await Task.WhenAll(pendingHandshakes.Values);
+            }
+            catch (Exception ex)
+            {
+                logger.LogDebug(ex, "An incoming connection handshake stopped during host shutdown.");
+            }
+        }
+    }
+
+    private async Task ProcessAcceptedClientAsync(TcpClient client, CancellationToken stoppingToken)
+    {
+        try
+        {
+            await connectionManager.BeginSocketAsync(client, stoppingToken);
+        }
+        catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested)
+        {
+            client.Dispose();
+        }
+        catch (Exception ex)
+        {
+            logger.LogWarning(ex, "Rejecting incoming TCP connection because transport authentication failed.");
+            client.Dispose();
         }
     }
 }

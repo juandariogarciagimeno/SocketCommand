@@ -24,6 +24,18 @@ using System.Security.Cryptography.X509Certificates;
 public class TlsTransportPocTest
 {
     [Test]
+    public void Peer_certificate_validation_requires_matching_sha256_pin()
+    {
+        using var certificate = CreateServerCertificate();
+        var correctPin = certificate.GetCertHashString(HashAlgorithmName.SHA256);
+        var incorrectPin = Convert.ToHexString(RandomNumberGenerator.GetBytes(32));
+
+        Assert.That(TlsPeerCertificateValidator.IsTrusted(certificate, [correctPin]), Is.True);
+        Assert.That(TlsPeerCertificateValidator.IsTrusted(certificate, [incorrectPin]), Is.False);
+        Assert.That(TlsPeerCertificateValidator.IsTrusted(null, [correctPin]), Is.False);
+    }
+
+    [Test]
     public async Task Socket_manager_exchanges_correlated_messages_over_tls_streams()
     {
         using var certificate = CreateServerCertificate();

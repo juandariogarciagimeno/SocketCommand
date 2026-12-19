@@ -112,4 +112,30 @@ public class SocketConfigurationValidatorTest
 
         Assert.That(result.Succeeded, Is.True);
     }
+
+    [Test]
+    public void Validate_requires_local_certificate_and_trusted_peer_pins_when_tls_is_enabled()
+    {
+        var result = validator.Validate(Options.DefaultName, new SocketConfiguration { TlsEnabled = true });
+
+        Assert.That(result.Failed, Is.True);
+        Assert.That(result.Failures, Has.Some.Contains(nameof(SocketConfiguration.TlsCertificatePath)));
+        Assert.That(result.Failures, Has.Some.Contains(nameof(SocketConfiguration.TrustedPeerCertificateThumbprints)));
+    }
+
+    [Test]
+    public void Validate_rejects_malformed_tls_peer_thumbprints()
+    {
+        var options = new SocketConfiguration
+        {
+            TlsEnabled = true,
+            TlsCertificatePath = "certificate-does-not-need-to-exist-for-this-assertion.pfx",
+            TrustedPeerCertificateThumbprints = ["not-a-sha256-thumbprint"],
+        };
+
+        var result = validator.Validate(Options.DefaultName, options);
+
+        Assert.That(result.Failed, Is.True);
+        Assert.That(result.Failures, Has.Some.Contains(nameof(SocketConfiguration.TrustedPeerCertificateThumbprints)));
+    }
 }

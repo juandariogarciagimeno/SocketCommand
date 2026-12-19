@@ -65,4 +65,25 @@ public class SocketConfiguration
     /// Gets or sets the legacy AESIV setting. AES-GCM uses a fresh nonce per message and ignores this value.
     /// </summary>
     public string? AESIV { get; set; }
+
+    /// <summary>
+    /// Gets or sets whether TLS is required for every TCP connection.
+    /// </summary>
+    public bool TlsEnabled { get; set; }
+
+    /// <summary>
+    /// Gets or sets the path to this peer's PKCS#12 certificate bundle.
+    /// </summary>
+    public string? TlsCertificatePath { get; set; }
+
+    /// <summary>
+    /// Gets or sets the password for the local PKCS#12 certificate bundle.
+    /// Supply this through a secret provider rather than a checked-in settings file.
+    /// </summary>
+    public string? TlsCertificatePassword { get; set; }
+
+    /// <summary>
+    /// Gets or sets SHA-256 thumbprints of certificates trusted for peer connections.
+    /// </summary>
+    public string[] TrustedPeerCertificateThumbprints { get; set; } = [];
 }

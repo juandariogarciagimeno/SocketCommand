@@ -49,6 +49,9 @@ Define your settings in `appsettings.json`:
     "BufferSize": 1024,
     "MaxMessageSize": 4194304,
     "MaxDecompressedMessageSize": 16777216,
+    "TlsEnabled": false,
+    "TlsCertificatePath": "certificates/peer.pfx",
+    "TrustedPeerCertificateThumbprints": [],
     "UdpPort": 5052,
     "UdpSecret": "s3cr3t!",
     "AESKey": "jiwlQEjVDC67rIbte8n0XoZZzgXE4cSnRlj81YZaAf4="
@@ -65,10 +68,16 @@ Define your settings in `appsettings.json`:
 | `UdpPort`          | Port for UDP discovery.                                             |
 | `UdpSecret`        | Shared secret to verify discovery packets. Must match on both ends. |
 | `AESKey`           | Base64 AES key for AES-GCM. Must match across peers; a fresh nonce is generated for every message. |
+| `TlsEnabled` | Requires mutually authenticated TLS for TCP connections. Default: `false`. |
+| `TlsCertificatePath` | Path to this instance's PKCS#12 certificate bundle, including private key. |
+| `TlsCertificatePassword` | Bundle password. Supply it through a secret provider or environment variable. |
+| `TrustedPeerCertificateThumbprints` | SHA-256 thumbprints of certificates trusted for peer connections. Each instance must trust the certificates presented by its peers. |
 
 The key shown above is an example value. Replace it with a private key from a secrets store for real deployments. `AESIV` is retained for configuration compatibility but is ignored by AES-GCM.
 
 TCP messages use a 4-byte big-endian length prefix. The fixed command header carries a correlation ID, and response messages are marked separately so multiple requests can be in flight on one connection. Both peers must use this framing and header format; this is a wire protocol change from earlier package versions.
+
+When TLS is enabled, every instance can still accept incoming connections and initiate outgoing connections. Each instance presents the same configured identity certificate in either direction and validates the other peer against its configured SHA-256 certificate pins. Add `TlsCertificatePassword` through the host's secret configuration provider instead of checking it into `appsettings.json`. AES-GCM message encryption remains independent and can be enabled alongside TLS.
 
 ---
 # 💄 Decorating Entities

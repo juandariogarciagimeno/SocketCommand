@@ -15,19 +15,24 @@ using SocketCommand.Hosting.Config;
 using SocketCommand.Hosting.Defaults;
 using SocketCommand.Hosting.Models;
 using System.Collections.Concurrent;
+using System.IO;
 using System.Net;
+using System.Net.Security;
 using System.Net.Sockets;
+using System.Security.Authentication;
+using System.Security.Cryptography.X509Certificates;
 
 /// <summary>
 /// Connection Manager for TCP Connections and UDP discovery.
 /// </summary>
-internal class ConnectionManager : IConnectionManager
+internal class ConnectionManager : IConnectionManager, IDisposable
 {
     private readonly ConcurrentDictionary<Guid, Connection> connections = new();
     private readonly IServiceProvider serviceProvider;
     private readonly SocketConfiguration config;
     private readonly DefaultMessageProcessor processor;
     private readonly ILogger<IConnectionManager> logger;
+    private readonly X509Certificate2? localCertificate;
 
     /// <summary>
     /// Initializes a new instance of the <see cref="ConnectionManager"/> class.
@@ -41,6 +46,18 @@ internal class ConnectionManager : IConnectionManager
         this.serviceProvider = sp;
         this.processor = sp.GetRequiredService<DefaultMessageProcessor>();
         this.logger = logger;
+        if (this.config.TlsEnabled)
+        {
+            localCertificate = new X509Certificate2(
+                this.config.TlsCertificatePath!,
+                this.config.TlsCertificatePassword,
+                X509KeyStorageFlags.UserKeySet);
+            if (!localCertificate.HasPrivateKey)
+            {
+                localCertificate.Dispose();
+                throw new InvalidOperationException("The configured TLS certificate must include its private key.");
+            }
+        }
     }
 
     /// <summary>
@@ -114,14 +131,25 @@ internal class ConnectionManager : IConnectionManager
         logger.LogInformation("Trying to connect to {ip}:{port}", address, port);
 
         TcpClient socket = new TcpClient();
+        Stream? transportStream = null;
+        using var connectTimeout = new CancellationTokenSource(config.Timeout);
         try
         {
-            await socket.ConnectAsync(address, port);
+            await socket.ConnectAsync(address, port, connectTimeout.Token);
+            transportStream = socket.GetStream();
+            if (config.TlsEnabled)
+            {
+                var tlsStream = CreateTlsStream(transportStream);
+                transportStream = tlsStream;
+                await tlsStream.AuthenticateAsClientAsync(CreateClientAuthenticationOptions(address), connectTimeout.Token);
+            }
+
             logger.LogInformation("Connected to {ip}:{port}. Initializing socket loop.", address, port);
-            return BeginSocket(socket);
+            return BeginSocket(socket, transportStream!);
         }
         catch
         {
+            transportStream?.Dispose();
             socket.Dispose();
             throw;
         }
@@ -212,9 +240,46 @@ internal class ConnectionManager : IConnectionManager
     /// <returns>a <see cref="ISocketManager"/>.</returns>
     internal ISocketManager BeginSocket(TcpClient client)
     {
+        return BeginSocket(client, client.GetStream());
+    }
+
+    /// <summary>
+    /// Authenticates an accepted peer and starts its socket processing loop.
+    /// </summary>
+    /// <param name="client">Accepted TCP client.</param>
+    /// <param name="cancellationToken">Host shutdown token.</param>
+    /// <returns>The established socket manager.</returns>
+    internal async Task<ISocketManager> BeginSocketAsync(TcpClient client, CancellationToken cancellationToken)
+    {
+        Stream? transportStream = null;
+        try
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            transportStream = client.GetStream();
+            if (config.TlsEnabled)
+            {
+                using var handshakeTimeout = new CancellationTokenSource(config.Timeout);
+                using var linkedCancellation = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, handshakeTimeout.Token);
+                var tlsStream = CreateTlsStream(transportStream);
+                transportStream = tlsStream;
+                await tlsStream.AuthenticateAsServerAsync(CreateServerAuthenticationOptions(), linkedCancellation.Token);
+            }
+
+            return BeginSocket(client, transportStream);
+        }
+        catch
+        {
+            transportStream?.Dispose();
+            client.Dispose();
+            throw;
+        }
+    }
+
+    private ISocketManager BeginSocket(TcpClient client, Stream transportStream)
+    {
         Guid id = Guid.NewGuid();
         CancellationTokenSource tokenSource = new CancellationTokenSource();
-        SocketManager s = new SocketManager(client, serviceProvider, id, config, tokenSource.Token);
+        SocketManager s = new SocketManager(client, serviceProvider, id, config, tokenSource.Token, transportStream);
         var connection = new Connection(s, tokenSource);
         if (!connections.TryAdd(id, connection))
         {
@@ -230,6 +295,62 @@ internal class ConnectionManager : IConnectionManager
         _ = RunConnectionAsync(id, connection);
 
         return s;
+    }
+
+    private SslStream CreateTlsStream(Stream innerStream)
+    {
+        return new SslStream(innerStream, leaveInnerStreamOpen: false, (_, certificate, _, _) =>
+            TlsPeerCertificateValidator.IsTrusted(certificate, config.TrustedPeerCertificateThumbprints));
+    }
+
+    private SslClientAuthenticationOptions CreateClientAuthenticationOptions(string targetHost)
+    {
+        return new SslClientAuthenticationOptions
+        {
+            TargetHost = targetHost,
+            ClientCertificates = new X509CertificateCollection { localCertificate! },
+            EnabledSslProtocols = SslProtocols.Tls12 | SslProtocols.Tls13,
+            CertificateRevocationCheckMode = X509RevocationMode.NoCheck,
+        };
+    }
+
+    private SslServerAuthenticationOptions CreateServerAuthenticationOptions()
+    {
+        return new SslServerAuthenticationOptions
+        {
+            ServerCertificate = localCertificate!,
+            ClientCertificateRequired = true,
+            EnabledSslProtocols = SslProtocols.Tls12 | SslProtocols.Tls13,
+            CertificateRevocationCheckMode = X509RevocationMode.NoCheck,
+        };
+    }
+
+    /// <inheritdoc />
+    public void Dispose()
+    {
+        foreach (var connection in connections.Values)
+        {
+            if (connections.TryRemove(connection.Socket.Id, out var removed))
+            {
+                try
+                {
+                    removed.CancelToken.Cancel();
+                }
+                finally
+                {
+                    try
+                    {
+                        removed.Socket.Dispose();
+                    }
+                    finally
+                    {
+                        removed.CancelToken.Dispose();
+                    }
+                }
+            }
+        }
+
+        localCertificate?.Dispose();
     }
 
     private async Task RunConnectionAsync(Guid id, Connection connection)
