@@ -299,8 +299,8 @@ internal class ConnectionManager : IConnectionManager, IDisposable
 
     private SslStream CreateTlsStream(Stream innerStream)
     {
-        return new SslStream(innerStream, leaveInnerStreamOpen: false, (_, certificate, _, _) =>
-            TlsPeerCertificateValidator.IsTrusted(certificate, config.TrustedPeerCertificateThumbprints));
+        return new SslStream(innerStream, leaveInnerStreamOpen: false, (_, certificate, _, policyErrors) =>
+            TlsPeerCertificateValidator.IsTrusted(certificate, policyErrors));
     }
 
     private SslClientAuthenticationOptions CreateClientAuthenticationOptions(string targetHost)
@@ -310,7 +310,7 @@ internal class ConnectionManager : IConnectionManager, IDisposable
             TargetHost = targetHost,
             ClientCertificates = new X509CertificateCollection { localCertificate! },
             EnabledSslProtocols = SslProtocols.Tls12 | SslProtocols.Tls13,
-            CertificateRevocationCheckMode = X509RevocationMode.NoCheck,
+            CertificateRevocationCheckMode = X509RevocationMode.Online,
         };
     }
 
@@ -321,7 +321,7 @@ internal class ConnectionManager : IConnectionManager, IDisposable
             ServerCertificate = localCertificate!,
             ClientCertificateRequired = true,
             EnabledSslProtocols = SslProtocols.Tls12 | SslProtocols.Tls13,
-            CertificateRevocationCheckMode = X509RevocationMode.NoCheck,
+            CertificateRevocationCheckMode = X509RevocationMode.Online,
         };
     }
 

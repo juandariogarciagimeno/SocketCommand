@@ -82,8 +82,4 @@ public class SocketConfiguration
     /// </summary>
     public string? TlsCertificatePassword { get; set; }
 
-    /// <summary>
-    /// Gets or sets SHA-256 thumbprints of certificates trusted for peer connections.
-    /// </summary>
-    public string[] TrustedPeerCertificateThumbprints { get; set; } = [];
 }

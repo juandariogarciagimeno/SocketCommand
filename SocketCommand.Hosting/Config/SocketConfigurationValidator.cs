@@ -110,28 +110,5 @@ internal sealed class SocketConfigurationValidator : IValidateOptions<SocketConf
             failures.Add($"{nameof(options.TlsCertificatePath)} must point to an existing certificate bundle.");
         }
 
-        var trustedThumbprints = options.TrustedPeerCertificateThumbprints;
-        if (trustedThumbprints is null || trustedThumbprints.Length == 0)
-        {
-            failures.Add($"At least one {nameof(options.TrustedPeerCertificateThumbprints)} entry is required when TLS is enabled.");
-        }
-        else
-        {
-            foreach (var thumbprint in trustedThumbprints)
-            {
-                if (string.IsNullOrWhiteSpace(thumbprint))
-                {
-                    failures.Add($"Each {nameof(options.TrustedPeerCertificateThumbprints)} value must be a SHA-256 thumbprint in hexadecimal.");
-                    break;
-                }
-
-                var normalized = thumbprint.Replace(":", string.Empty, StringComparison.Ordinal).Replace(" ", string.Empty, StringComparison.Ordinal);
-                if (normalized.Length != 64 || normalized.Any(character => !Uri.IsHexDigit(character)))
-                {
-                    failures.Add($"Each {nameof(options.TrustedPeerCertificateThumbprints)} value must be a SHA-256 thumbprint in hexadecimal.");
-                    break;
-                }
-            }
-        }
     }
 }

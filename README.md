@@ -51,7 +51,6 @@ Define your settings in `appsettings.json`:
     "MaxDecompressedMessageSize": 16777216,
     "TlsEnabled": false,
     "TlsCertificatePath": "certificates/peer.pfx",
-    "TrustedPeerCertificateThumbprints": [],
     "UdpPort": 5052,
     "UdpSecret": "s3cr3t!",
     "AESKey": "jiwlQEjVDC67rIbte8n0XoZZzgXE4cSnRlj81YZaAf4="
@@ -71,23 +70,22 @@ Define your settings in `appsettings.json`:
 | `TlsEnabled` | Requires mutually authenticated TLS for TCP connections. Default: `false`. |
 | `TlsCertificatePath` | Path to this instance's PKCS#12 certificate bundle, including private key. Relative paths resolve from the application's output directory. |
 | `TlsCertificatePassword` | Bundle password. Supply it through a secret provider or environment variable. |
-| `TrustedPeerCertificateThumbprints` | SHA-256 thumbprints of certificates trusted for peer connections. Each instance must trust the certificates presented by its peers. |
 
 The key shown above is an example value. Replace it with a private key from a secrets store for real deployments. `AESIV` is retained for configuration compatibility but is ignored by AES-GCM.
 
 TCP messages use a 4-byte big-endian length prefix. The fixed command header carries a correlation ID, and response messages are marked separately so multiple requests can be in flight on one connection. Both peers must use this framing and header format; this is a wire protocol change from earlier package versions.
 
-When TLS is enabled, every instance can still accept incoming connections and initiate outgoing connections. Each instance presents the same configured identity certificate in either direction and validates the other peer against its configured SHA-256 certificate pins. Add `TlsCertificatePassword` through the host's secret configuration provider instead of checking it into `appsettings.json`. AES-GCM message encryption remains independent and can be enabled alongside TLS.
+When TLS is enabled, every instance can still accept incoming connections and initiate outgoing connections. Each instance presents its configured identity certificate in either direction. Peer certificate chain and hostname validation use the operating system's TLS policy and trusted certificate stores. Add `TlsCertificatePassword` through the host's secret configuration provider instead of checking it into `appsettings.json`. AES-GCM message encryption remains independent and can be enabled alongside TLS.
 
 ### Try the TLS console examples
 
-Generate a different self-signed certificate for each example and write their local trust pins:
+Generate a different self-signed certificate for each example and install them in the current user's trusted root store:
 
 ```powershell
-pwsh -File Example/Generate-DevCertificates.ps1
+pwsh -File Example/Generate-DevCertificates.ps1 -TrustGeneratedCertificates
 ```
 
-Then run `SocketCommand.Console` and `SocketCommand.Console2` in separate terminals. The PFX files and `appsettings.Local.json` files are local-only and ignored by Git. Console2 tries UDP discovery first and falls back to `127.0.0.1:5000` for this local demo if broadcast discovery is unavailable. These certificates and their generated passwords are for development only.
+The switch installs the two generated self-signed certificates into the current user's trusted root store so the OS TLS policy accepts them. Windows shows its security confirmation when a new root is trusted; this is intentional and the script does not suppress it. To avoid a prompt, use a certificate chain already trusted by the machine or have an administrator deploy the development CA through managed machine policy. The script removes the previous example certificates from that store when regenerating them. The PFX files and `appsettings.Local.json` files are local-only and ignored by Git. Console2 tries UDP discovery first and falls back to `127.0.0.1:5000` for this local demo if broadcast discovery is unavailable. These certificates and their generated passwords are for development only.
 
 Terminal 1:
 
